@@ -506,6 +506,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 launch {
                     while (isActive) {
                         renderSensorState(container.bleSensorManager.sensorState.value)
+                        if (!DeskMediaListenerService.isBound() &&
+                            DeskMediaListenerService.isNotificationListenerEnabled(this@MainActivity)
+                        ) {
+                            DeskMediaListenerService.refresh(this@MainActivity)
+                        }
                         evaluateNightMode()
                         val today = LocalDate.now()
                         if (today != lastHolidayDate) {

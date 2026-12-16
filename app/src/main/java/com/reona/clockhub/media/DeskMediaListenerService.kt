@@ -35,11 +35,6 @@ class DeskMediaListenerService : NotificationListenerService() {
 
     private var mediaSessionManager: MediaSessionManager? = null
     private var observedController: MediaController? = null
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    private var lastArtKey: String? = null
-    private var cachedAlbumArt: Bitmap? = null
-    private var artLoadJob: Job? = null
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -76,7 +71,6 @@ class DeskMediaListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        artLoadJob?.cancel()
         clearObservedController()
         try {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
@@ -86,13 +80,7 @@ class DeskMediaListenerService : NotificationListenerService() {
         if (instance === this) {
             instance = null
         }
-        _mediaState.value = MediaState()
         super.onListenerDisconnected()
-    }
-
-    override fun onDestroy() {
-        serviceScope.cancel()
-        super.onDestroy()
     }
 
     private fun refreshFromManager() {
@@ -115,164 +103,7 @@ class DeskMediaListenerService : NotificationListenerService() {
                 observedController = selected
             }
         }
-
-        if (selected == null) {
-            artLoadJob?.cancel()
-            lastArtKey = null
-            cachedAlbumArt = null
-            _mediaState.value = MediaState(isActive = false)
-            return
-        }
-
-        val playback = selected.playbackState?.state
-        val isPlaying = playback == PlaybackState.STATE_PLAYING ||
-            playback == PlaybackState.STATE_BUFFERING
-        val meta = selected.metadata
-        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?.takeIf { it.isNotBlank() }
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            ?.takeIf { it.isNotBlank() }
-            ?: ""
-        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?.takeIf { it.isNotBlank() }
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-            ?.takeIf { it.isNotBlank() }
-            ?: ""
-
-        val inlineBitmap = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-
-        val artUriString = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
-            ?.takeIf { it.isNotBlank() }
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_ART_URI)
-            ?.takeIf { it.isNotBlank() }
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
-            ?.takeIf { it.isNotBlank() }
-
-        val artKey = buildString {
-            append(selected.packageName)
-            append('|')
-            append(title)
-            append('|')
-            append(artist)
-            append('|')
-            append(inlineBitmap?.generationId ?: 0)
-            append('|')
-            append(artUriString.orEmpty())
-        }
-
-        val currentArt = if (artKey == lastArtKey) {
-            cachedAlbumArt
-        } else {
-            lastArtKey = artKey
-            val scaledInline = inlineBitmap?.let { downscaleBitmap(it, MAX_ART_PX) }
-            cachedAlbumArt = scaledInline
-            artLoadJob?.cancel()
-            if (scaledInline == null && artUriString != null) {
-                artLoadJob = serviceScope.launch {
-                    val loaded = loadBitmapFromUri(artUriString)
-                    if (lastArtKey == artKey && loaded != null) {
-                        cachedAlbumArt = loaded
-                        _mediaState.value = _mediaState.value.copy(albumArt = loaded)
-                    }
-                }
-            }
-            scaledInline
-        }
-
-        _mediaState.value = MediaState(
-            isActive = title.isNotBlank() || artist.isNotBlank() || isPlaying,
-            isPlaying = isPlaying,
-            title = title,
-            artist = artist,
-            packageName = selected.packageName,
-            albumArt = currentArt
-        )
-    }
-
-    private suspend fun loadBitmapFromUri(uriString: String): Bitmap? = withContext(Dispatchers.IO) {
-        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@withContext null
-        when (uri.scheme?.lowercase()) {
-            "content", "file", "android.resource" -> decodeFromContentUri(uri)
-            "http", "https" -> decodeFromHttpUrl(uriString)
-            else -> null
-        }
-    }
-
-    private fun decodeFromContentUri(uri: Uri): Bitmap? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            }
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_ART_PX)
-            }
-            val decoded = contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)
-            } ?: return null
-            downscaleBitmap(decoded, MAX_ART_PX)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun decodeFromHttpUrl(urlString: String): Bitmap? {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = ART_HTTP_TIMEOUT_MS
-                readTimeout = ART_HTTP_TIMEOUT_MS
-            }
-            if (connection.responseCode !in 200..299) return null
-            val bytes = connection.inputStream.use { it.readBytes() }
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_ART_PX)
-            }
-            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-            downscaleBitmap(decoded, MAX_ART_PX)
-        } catch (_: Exception) {
-            null
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    private fun calculateInSampleSize(width: Int, height: Int, maxSize: Int): Int {
-        var inSampleSize = 1
-        if (width > maxSize || height > maxSize) {
-            val halfW = width / 2
-            val halfH = height / 2
-            while ((halfW / inSampleSize) >= maxSize && (halfH / inSampleSize) >= maxSize) {
-                inSampleSize *= 2
-            }
-        }
-        return inSampleSize.coerceAtLeast(1)
-    }
-
-    private fun downscaleBitmap(source: Bitmap, maxSize: Int): Bitmap {
-        val longest = max(source.width, source.height)
-        if (longest <= maxSize || longest <= 0) return source
-        val ratio = maxSize.toFloat() / longest.toFloat()
-        val targetW = (source.width * ratio).toInt().coerceAtLeast(1)
-        val targetH = (source.height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
-    }
-
-    private fun selectPreferredController(controllers: List<MediaController>): MediaController? {
-        if (controllers.isEmpty()) return null
-        val playing = controllers.firstOrNull {
-            val state = it.playbackState?.state
-            state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
-        }
-        if (playing != null) return playing
-
-        return controllers.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PAUSED
-        }
+        applySelectedController(applicationContext, selected)
     }
 
     private fun clearObservedController() {
@@ -290,8 +121,15 @@ class DeskMediaListenerService : NotificationListenerService() {
         private val _mediaState = MutableStateFlow(MediaState())
         val mediaState: StateFlow<MediaState> = _mediaState.asStateFlow()
 
+        private val artScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private var lastArtKey: String? = null
+        private var cachedAlbumArt: Bitmap? = null
+        private var artLoadJob: Job? = null
+
         @Volatile
         private var instance: DeskMediaListenerService? = null
+
+        fun isBound(): Boolean = instance != null
 
         fun isNotificationListenerEnabled(context: Context): Boolean {
             val enabled = Settings.Secure.getString(
@@ -304,13 +142,186 @@ class DeskMediaListenerService : NotificationListenerService() {
         }
 
         fun refresh(context: Context) {
+            val appContext = context.applicationContext
             val svc = instance
             if (svc != null) {
                 svc.refreshFromManager()
                 return
             }
-            if (!isNotificationListenerEnabled(context)) {
+            if (!isNotificationListenerEnabled(appContext)) {
                 _mediaState.value = MediaState()
+                return
+            }
+            val component = ComponentName(appContext, DeskMediaListenerService::class.java)
+            runCatching { requestRebind(component) }
+            val manager = appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                ?: return
+            try {
+                val selected = selectPreferredController(manager.getActiveSessions(component))
+                applySelectedController(appContext, selected)
+            } catch (_: SecurityException) {
+                _mediaState.value = MediaState()
+            }
+        }
+
+        private fun applySelectedController(appContext: Context, selected: MediaController?) {
+            if (selected == null) {
+                artLoadJob?.cancel()
+                lastArtKey = null
+                cachedAlbumArt = null
+                _mediaState.value = MediaState(isActive = false)
+                return
+            }
+
+            val playback = selected.playbackState?.state
+            val isPlaying = playback == PlaybackState.STATE_PLAYING ||
+                playback == PlaybackState.STATE_BUFFERING
+            val meta = selected.metadata
+            val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?.takeIf { it.isNotBlank() }
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                ?.takeIf { it.isNotBlank() }
+                ?: ""
+            val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                ?.takeIf { it.isNotBlank() }
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+                ?.takeIf { it.isNotBlank() }
+                ?: ""
+
+            val inlineBitmap = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+
+            val artUriString = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+                ?.takeIf { it.isNotBlank() }
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_ART_URI)
+                ?.takeIf { it.isNotBlank() }
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+                ?.takeIf { it.isNotBlank() }
+
+            val artKey = buildString {
+                append(selected.packageName)
+                append('|')
+                append(title)
+                append('|')
+                append(artist)
+                append('|')
+                append(inlineBitmap?.generationId ?: 0)
+                append('|')
+                append(artUriString.orEmpty())
+            }
+
+            val currentArt = if (artKey == lastArtKey) {
+                cachedAlbumArt
+            } else {
+                lastArtKey = artKey
+                val scaledInline = inlineBitmap?.let { downscaleBitmap(it, MAX_ART_PX) }
+                cachedAlbumArt = scaledInline
+                artLoadJob?.cancel()
+                if (scaledInline == null && artUriString != null) {
+                    artLoadJob = artScope.launch {
+                        val loaded = loadBitmapFromUri(appContext, artUriString)
+                        if (lastArtKey == artKey && loaded != null) {
+                            cachedAlbumArt = loaded
+                            _mediaState.value = _mediaState.value.copy(albumArt = loaded)
+                        }
+                    }
+                }
+                scaledInline
+            }
+
+            _mediaState.value = MediaState(
+                isActive = title.isNotBlank() || artist.isNotBlank() || isPlaying,
+                isPlaying = isPlaying,
+                title = title,
+                artist = artist,
+                packageName = selected.packageName,
+                albumArt = currentArt
+            )
+        }
+
+        private suspend fun loadBitmapFromUri(appContext: Context, uriString: String): Bitmap? =
+            withContext(Dispatchers.IO) {
+                val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@withContext null
+                when (uri.scheme?.lowercase()) {
+                    "content", "file", "android.resource" -> decodeFromContentUri(appContext, uri)
+                    "http", "https" -> decodeFromHttpUrl(uriString)
+                    else -> null
+                }
+            }
+
+        private fun decodeFromContentUri(appContext: Context, uri: Uri): Bitmap? {
+            return try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_ART_PX)
+                }
+                val decoded = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, opts)
+                } ?: return null
+                downscaleBitmap(decoded, MAX_ART_PX)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun decodeFromHttpUrl(urlString: String): Bitmap? {
+            var connection: HttpURLConnection? = null
+            return try {
+                connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = ART_HTTP_TIMEOUT_MS
+                    readTimeout = ART_HTTP_TIMEOUT_MS
+                }
+                if (connection.responseCode !in 200..299) return null
+                val bytes = connection.inputStream.use { it.readBytes() }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, MAX_ART_PX)
+                }
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+                downscaleBitmap(decoded, MAX_ART_PX)
+            } catch (_: Exception) {
+                null
+            } finally {
+                connection?.disconnect()
+            }
+        }
+
+        private fun calculateInSampleSize(width: Int, height: Int, maxSize: Int): Int {
+            var inSampleSize = 1
+            if (width > maxSize || height > maxSize) {
+                val halfW = width / 2
+                val halfH = height / 2
+                while ((halfW / inSampleSize) >= maxSize && (halfH / inSampleSize) >= maxSize) {
+                    inSampleSize *= 2
+                }
+            }
+            return inSampleSize.coerceAtLeast(1)
+        }
+
+        private fun downscaleBitmap(source: Bitmap, maxSize: Int): Bitmap {
+            val longest = max(source.width, source.height)
+            if (longest <= maxSize || longest <= 0) return source
+            val ratio = maxSize.toFloat() / longest.toFloat()
+            val targetW = (source.width * ratio).toInt().coerceAtLeast(1)
+            val targetH = (source.height * ratio).toInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        }
+
+        private fun selectPreferredController(controllers: List<MediaController>): MediaController? {
+            if (controllers.isEmpty()) return null
+            val playing = controllers.firstOrNull {
+                val state = it.playbackState?.state
+                state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+            }
+            if (playing != null) return playing
+
+            return controllers.firstOrNull {
+                it.playbackState?.state == PlaybackState.STATE_PAUSED
             }
         }
 
