@@ -1,0 +1,48 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "连接 ClockHub",
+        "description": "输入手机端 ClockHub 设置页显示的局域网 IP、端口与配对令牌。",
+        "data": {
+          "host": "手机 IP 地址",
+          "port": "端口",
+          "token": "X-ClockHub-Token",
+          "name": "设备名称"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "发现 ClockHub 设备",
+        "description": "已在局域网发现 {host}:{port}，请输入手机端设置页显示的配对令牌。",
+        "data": {
+          "token": "X-ClockHub-Token",
+          "name": "设备名称"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "无法连接到 ClockHub，请检查手机 IP、端口以及是否已开启允许 HA 控制",
+      "invalid_auth": "配对令牌（X-ClockHub-Token）无效"
+    },
+    "abort": {
+      "already_configured": "该 ClockHub 设备已配置"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ClockHub 选项",
+        "data": {
+          "host": "手机 IP 地址",
+          "port": "端口",
+          "token": "X-ClockHub-Token",
+          "scan_interval": "轮询间隔（秒）"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "无法连接到 ClockHub",
+      "invalid_auth": "配对令牌无效"
+    }
+  }
+}

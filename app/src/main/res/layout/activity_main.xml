@@ -1,0 +1,564 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/rootFrame"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/oled_black"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    tools:context=".MainActivity">
+
+    <!-- Static host for PixelDitherEffect so pixel shift never translates the 1px dither grid -->
+    <FrameLayout
+        android:id="@+id/ditherContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:id="@+id/bentoContainer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:padding="16dp"
+            android:weightSum="100">
+
+        <!-- Left main column (58%): Clock + Indoor Sensor -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="14dp"
+            android:layout_weight="58"
+            android:orientation="vertical">
+
+            <!-- Clock Zone (weight 1.45) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1.45"
+                android:gravity="center_vertical|start"
+                android:orientation="vertical"
+                android:paddingHorizontal="6dp">
+
+                <TextClock
+                    android:id="@+id/textClock"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:autoSizeMaxTextSize="172sp"
+                    android:autoSizeMinTextSize="96sp"
+                    android:autoSizeStepGranularity="2sp"
+                    android:autoSizeTextType="uniform"
+                    android:fontFamily="sans-serif-medium"
+                    android:fontFeatureSettings="tnum"
+                    android:format12Hour="hh:mm"
+                    android:format24Hour="HH:mm"
+                    android:gravity="bottom|start"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="-0.04"
+                    android:maxLines="1"
+                    android:textColor="@color/text_primary"
+                    android:textSize="152sp"
+                    tools:text="22:55" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextClock
+                            android:id="@+id/textDate"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:format12Hour="M月d日 EEEE"
+                            android:format24Hour="M月d日 EEEE"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="20sp"
+                            tools:text="12月8日 星期二" />
+
+                        <TextView
+                            android:id="@+id/textHoliday"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:ellipsize="end"
+                            android:singleLine="true"
+                            android:textColor="@color/md_primary"
+                            android:textSize="18sp"
+                            android:visibility="gone"
+                            tools:text="· 勤労感謝の日"
+                            tools:visibility="visible" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/textPhoneBattery"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:fontFeatureSettings="tnum"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="15sp"
+                        tools:text="⚡ 100%" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Indoor Environment Card (weight 0.85) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardIndoor"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="10dp"
+                android:layout_weight="0.85"
+                app:cardBackgroundColor="@color/surface_card"
+                app:cardCornerRadius="24dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/outline_subtle"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="22dp"
+                    android:paddingVertical="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/textIndoorLabel"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:singleLine="true"
+                            android:text="@string/indoor_title"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp" />
+
+                        <View
+                            android:id="@+id/viewSensorStatusDot"
+                            android:layout_width="8dp"
+                            android:layout_height="8dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_status_dot" />
+
+                        <TextView
+                            android:id="@+id/textSensorMeta"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFeatureSettings="tnum"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp"
+                            tools:text="87%" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/indoorReadingsGroup"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:baselineAligned="true"
+                        android:gravity="bottom|start"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/textIndoorTemp"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="48sp"
+                            tools:text="23.4°C" />
+
+                        <TextView
+                            android:id="@+id/textIndoorHumidity"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="16dp"
+                            android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:textColor="@color/md_primary"
+                            android:textSize="28sp"
+                            tools:text="56.7%" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/textSensorHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/indoor_hint_unbound"
+                        android:textColor="@color/text_muted"
+                        android:textSize="14sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+
+        <!-- Right secondary column (42%): Outdoor Weather + Media Control -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="42"
+            android:orientation="vertical">
+
+            <!-- Outdoor Weather Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardWeather"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.72"
+                app:cardBackgroundColor="@color/surface_card"
+                app:cardCornerRadius="24dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/outline_subtle"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="20dp"
+                    android:paddingVertical="12dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/textWeatherLocation"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:singleLine="true"
+                            android:text="@string/weather_location_unset"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="14sp"
+                            tools:text="上海市 浦东新区" />
+
+                        <TextView
+                            android:id="@+id/textWeatherUpdated"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFeatureSettings="tnum"
+                            android:textColor="@color/text_muted"
+                            android:textSize="12sp"
+                            tools:text="22:30" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/weatherDataGroup"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:id="@+id/imageWeatherIcon"
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:contentDescription="@string/weather_title"
+                            android:src="@drawable/ic_weather_cloud"
+                            app:tint="@color/md_primary" />
+
+                        <TextView
+                            android:id="@+id/textWeatherTemp"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="32sp"
+                            tools:text="9.4°C" />
+
+                        <TextView
+                            android:id="@+id/textWeatherDesc"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:singleLine="true"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="15sp"
+                            tools:text="阴" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/textWeatherDetails"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:ellipsize="end"
+                        android:fontFeatureSettings="tnum"
+                        android:maxLines="2"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp"
+                        tools:text="4°C / 12°C  ·  体感 7.1°C  ·  湿度 52%" />
+
+                    <TextView
+                        android:id="@+id/textWeatherHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/weather_unconfigured"
+                        android:textColor="@color/text_muted"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Media Control Card (hidden automatically when no active session) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardMedia"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="12dp"
+                android:layout_weight="1.28"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/surface_card"
+                app:cardCornerRadius="24dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/outline_subtle"
+                app:strokeWidth="1dp"
+                tools:visibility="visible">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent">
+
+                    <ImageView
+                        android:id="@+id/imageMediaArt"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:alpha="0.82"
+                        android:contentDescription="@string/media_art_desc"
+                        android:scaleType="centerCrop"
+                        android:visibility="gone" />
+
+                    <View
+                        android:id="@+id/viewMediaArtScrim"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/bg_media_scrim"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/mediaActiveGroup"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="bottom"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="20dp"
+                        android:paddingVertical="14dp">
+
+                        <TextView
+                            android:id="@+id/textMediaTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="marquee"
+                            android:focusable="true"
+                            android:focusableInTouchMode="true"
+                            android:marqueeRepeatLimit="marquee_forever"
+                            android:scrollHorizontally="true"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textSize="18sp"
+                            tools:text="Midnight City" />
+
+                        <TextView
+                            android:id="@+id/textMediaArtist"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:ellipsize="end"
+                            android:singleLine="true"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp"
+                            tools:text="M83" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:gravity="center"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnMediaPrev"
+                                style="@style/Widget.ClockHub.MediaIconButton"
+                                android:contentDescription="@string/media_prev_desc"
+                                app:icon="@drawable/ic_media_prev" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnMediaPlayPause"
+                                style="@style/Widget.ClockHub.MediaIconButton"
+                                android:layout_marginHorizontal="18dp"
+                                android:contentDescription="@string/media_play_pause_desc"
+                                app:backgroundTint="@color/md_primary"
+                                app:icon="@drawable/ic_media_play"
+                                app:iconTint="@color/md_on_primary" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnMediaNext"
+                                style="@style/Widget.ClockHub.MediaIconButton"
+                                android:contentDescription="@string/media_next_desc"
+                                app:icon="@drawable/ic_media_next" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/mediaShortcutGroup"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:padding="20dp"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/imageMediaShortcutIcon"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:contentDescription="@string/media_shortcut_icon_desc"
+                            android:scaleType="fitCenter" />
+
+                        <TextView
+                            android:id="@+id/textMediaShortcutLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textSize="17sp"
+                            tools:text="YouTube Music" />
+
+                        <TextView
+                            android:id="@+id/textMediaShortcutHint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/media_shortcut_hint"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+                </FrameLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </LinearLayout>
+    </FrameLayout>
+
+    <!-- Center Brightness / Volume HUD overlay -->
+    <TextView
+        android:id="@+id/textBrightnessHud"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_brightness_hud"
+        android:fontFeatureSettings="tnum"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="10dp"
+        android:textColor="@color/text_primary"
+        android:textSize="18sp"
+        android:visibility="gone"
+        tools:text="亮度 35%" />
+
+    <!-- Bottom-right double-tap hidden hotspot to open Settings -->
+    <View
+        android:id="@+id/settingsHotspot"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|end"
+        android:background="@android:color/transparent"
+        android:contentDescription="@string/settings_title" />
+
+    <!-- Transient notification banner pushed from Home Assistant -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardHaBanner"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="20dp"
+        android:layout_marginHorizontal="32dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="@color/surface_card"
+        app:cardCornerRadius="20dp"
+        app:cardElevation="6dp"
+        app:strokeColor="@color/md_primary"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="260dp"
+            android:maxWidth="560dp"
+            android:orientation="vertical"
+            android:paddingHorizontal="22dp"
+            android:paddingVertical="14dp">
+
+            <TextView
+                android:id="@+id/textHaBannerTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/md_primary"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                tools:text="Home Assistant" />
+
+            <TextView
+                android:id="@+id/textHaBannerMessage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textColor="@color/text_primary"
+                android:textSize="17sp"
+                tools:text="洗衣机已完成" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Deep-sleep blackout overlay: topmost, swallows taps to wake the panel -->
+    <View
+        android:id="@+id/viewSleepMask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/oled_black"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
+</FrameLayout>

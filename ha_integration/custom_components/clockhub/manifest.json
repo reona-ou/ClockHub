@@ -1,0 +1,16 @@
+{
+  "domain": "clockhub",
+  "name": "ClockHub",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/reona-ou/ClockHub",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "version": "1.0.0",
+  "zeroconf": [
+    {
+      "type": "_clockhub._tcp.local."
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+ble_advertise:
+  name: 发送 BLE 广播
+  description: 通过 ClockHub 手机端发送通用 BLE 广播包（支持在 UUID 与 Hex 载荷中使用 {mac}、{mac_rev}、{mac[0:6]} 等模板占位符）。
+  fields:
+    entry_id:
+      name: ClockHub 实例 ID
+      description: 可选；多台 ClockHub 时指定目标实例。
+      required: false
+      selector:
+        text:
+    mac:
+      name: 模板 MAC 地址
+      description: 可选；用于替换 UUID / Hex 载荷中的 {mac}、{mac_rev}、{mac[start:end]} 等占位符。
+      required: false
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text:
+    service_uuids:
+      name: Service UUID 列表
+      description: 16-bit（如 FE95）、32-bit 或 128-bit UUID（支持逗号分隔或列表，可使用 {mac} 模板）。
+      required: false
+      selector:
+        text:
+    service_data_uuid:
+      name: Service Data UUID
+      required: false
+      selector:
+        text:
+    service_data_hex:
+      name: Service Data (Hex)
+      required: false
+      selector:
+        text:
+    manufacturer_id:
+      name: 厂商 ID (十进制)
+      required: false
+      example: 76
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+    manufacturer_data_hex:
+      name: 厂商自定义载荷 (Hex)
+      required: false
+      example: "0215aabbccdd"
+      selector:
+        text:
+    duration_ms:
+      name: 广播时长 (ms)
+      default: 8000
+      selector:
+        number:
+          min: 1000
+          max: 15000
+          step: 500
+          mode: box
+    connectable:
+      name: 可连接广播
+      default: true
+      selector:
+        boolean:
+    include_name:
+      name: 包含设备名
+      default: false
+      selector:
+        boolean:
+    include_tx_power:
+      name: 包含发射功率
+      default: false
+      selector:
+        boolean:
+    mode:
+      name: 广播模式
+      default: balanced
+      selector:
+        select:
+          options:
+            - low_power
+            - balanced
+            - low_latency
+
+notify:
+  name: 桌面横幅通知
+  description: 在 ClockHub 桌面屏幕上弹出一条临时通知横幅，到期后自动恢复时钟界面。
+  fields:
+    entry_id:
+      name: ClockHub 实例 ID
+      description: 可选；多台 ClockHub 时指定目标实例。
+      required: false
+      selector:
+        text:
+    title:
+      name: 标题
+      required: false
+      example: "Home Assistant"
+      selector:
+        text:
+    message:
+      name: 通知内容
+      required: true
+      example: "洗衣机已完成"
+      selector:
+        text:
+    duration_ms:
+      name: 显示时长 (ms)
+      default: 8000
+      selector:
+        number:
+          min: 1000
+          max: 30000
+          step: 500
+          mode: box

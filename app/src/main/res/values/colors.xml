@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- OLED pure black background -->
+    <color name="oled_black">#000000</color>
+    <!-- Ultra-dark card surface and subtle hairline outline -->
+    <color name="surface_card">#0A0C0E</color>
+    <color name="outline_subtle">#1E232A</color>
+
+    <!-- Low-saturation Morandi blue-grey primary palette -->
+    <color name="md_primary">#8AB4F8</color>
+    <color name="md_on_primary">#062E6F</color>
+    <color name="md_tonal_container">#16202C</color>
+    <color name="md_on_tonal_container">#C2D7F2</color>
+
+    <!-- Text hierarchy (max ~86% brightness soft white) -->
+    <color name="text_primary">#DCE1E7</color>
+    <color name="text_secondary">#8A939E</color>
+    <color name="text_muted">#525A64</color>
+
+    <!-- Status indicators -->
+    <color name="status_online">#6DD58C</color>
+    <color name="status_warn">#F2B866</color>
+    <color name="status_offline">#4A525C</color>
+</resources>
