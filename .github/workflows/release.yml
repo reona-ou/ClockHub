@@ -24,8 +24,8 @@ jobs:
       - name: Compile-check HA integration
         run: python -m compileall -q ha_integration/custom_components/clockhub
 
-      - name: Prepare custom_components link for hassfest
-        run: ln -s ha_integration/custom_components custom_components
+      - name: Prepare custom_components directory for hassfest
+        run: cp -r ha_integration/custom_components custom_components
 
       - name: Run hassfest
         uses: home-assistant/actions/hassfest@master
