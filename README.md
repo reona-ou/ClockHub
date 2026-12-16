@@ -55,3 +55,7 @@
 - `POST /api/clockhub/volume?percent=0..100`（或 `step=±1`）：调节媒体音量
 - `POST /api/clockhub/ble/advertise`：发送自定义 BLE 广播（支持 JSON Body 传入 `service_uuids`、`service_data`、`manufacturer_data`、`duration_ms`、`connectable`、`mode`）
 - `POST /api/clockhub/bluetooth/audio?state={release|restore}`：释放/恢复经典蓝牙音频链路（需一次性授予 `WRITE_SECURE_SETTINGS`：`adb shell pm grant com.reona.clockhub android.permission.WRITE_SECURE_SETTINGS`）
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE) 开源。
