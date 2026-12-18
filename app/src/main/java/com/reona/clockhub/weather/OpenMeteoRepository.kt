@@ -75,39 +75,39 @@ class OpenMeteoRepository(
             }
         }
 
-    internal fun parseResponse(jsonString: String): WeatherState {
-        val root = JSONObject(jsonString)
-        val current = root.getJSONObject("current")
-        val daily = root.optJSONObject("daily")
-
-        val tempMax = daily?.optJSONArray("temperature_2m_max")?.let { arr ->
-            if (arr.length() > 0 && !arr.isNull(0)) arr.getDouble(0) else null
-        }
-        val tempMin = daily?.optJSONArray("temperature_2m_min")?.let { arr ->
-            if (arr.length() > 0 && !arr.isNull(0)) arr.getDouble(0) else null
-        }
-
-        return WeatherState(
-            temperatureC = current.getDouble("temperature_2m"),
-            humidityPercent = if (current.has("relative_humidity_2m") && !current.isNull("relative_humidity_2m")) {
-                current.getInt("relative_humidity_2m")
-            } else {
-                null
-            },
-            apparentTemperatureC = if (current.has("apparent_temperature") && !current.isNull("apparent_temperature")) {
-                current.getDouble("apparent_temperature")
-            } else {
-                null
-            },
-            weatherCode = current.getInt("weather_code"),
-            tempMaxC = tempMax,
-            tempMinC = tempMin,
-            updatedAtMs = System.currentTimeMillis(),
-            isFromCache = false
-        )
-    }
-
     companion object {
         private const val TIMEOUT_MS = 8_000
+
+        internal fun parseResponse(jsonString: String): WeatherState {
+            val root = JSONObject(jsonString)
+            val current = root.getJSONObject("current")
+            val daily = root.optJSONObject("daily")
+
+            val tempMax = daily?.optJSONArray("temperature_2m_max")?.let { arr ->
+                if (arr.length() > 0 && !arr.isNull(0)) arr.getDouble(0) else null
+            }
+            val tempMin = daily?.optJSONArray("temperature_2m_min")?.let { arr ->
+                if (arr.length() > 0 && !arr.isNull(0)) arr.getDouble(0) else null
+            }
+
+            return WeatherState(
+                temperatureC = current.getDouble("temperature_2m"),
+                humidityPercent = if (current.has("relative_humidity_2m") && !current.isNull("relative_humidity_2m")) {
+                    current.getInt("relative_humidity_2m")
+                } else {
+                    null
+                },
+                apparentTemperatureC = if (current.has("apparent_temperature") && !current.isNull("apparent_temperature")) {
+                    current.getDouble("apparent_temperature")
+                } else {
+                    null
+                },
+                weatherCode = current.getInt("weather_code"),
+                tempMaxC = tempMax,
+                tempMinC = tempMin,
+                updatedAtMs = System.currentTimeMillis(),
+                isFromCache = false
+            )
+        }
     }
 }

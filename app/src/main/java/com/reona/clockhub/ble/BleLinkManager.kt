@@ -142,10 +142,15 @@ class BleLinkManager(context: Context) {
         }
 
         if (!latch.await(timeout.toLong() + SETTLE_GRACE_MS, TimeUnit.MILLISECONDS)) {
-            // The attempt is abandoned; a late callback sees a different owner and closes itself.
+            // The attempt is abandoned; only tear down state if this token still owns the slot.
             val stale = synchronized(lock) {
-                if (owners[mac] === token) owners.remove(mac) else null
-                gatts.remove(mac)
+                if (owners[mac] === token) {
+                    owners.remove(mac)
+                    links.remove(mac)
+                    gatts.remove(mac)
+                } else {
+                    null
+                }
             }
             closeQuietly(stale)
             return LinkResult(false, "connect_timeout")
@@ -331,7 +336,11 @@ class BleLinkManager(context: Context) {
     @SuppressLint("MissingPermission")
     private fun closeQuietly(gatt: BluetoothGatt?) {
         if (gatt == null) return
-        runCatching { gatt.close() }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching { gatt.close() }
+        } else {
+            handler.post { runCatching { gatt.close() } }
+        }
     }
 
     private fun normalize(mac: String): String = mac.trim().uppercase(Locale.US)

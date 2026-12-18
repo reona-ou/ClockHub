@@ -117,10 +117,12 @@ class DeskMediaListenerService : NotificationListenerService() {
     companion object {
         private const val MAX_ART_PX = 400
         private const val ART_HTTP_TIMEOUT_MS = 5_000
+        private const val MAX_ART_DOWNLOAD_BYTES = 2 * 1024 * 1024
 
         private val _mediaState = MutableStateFlow(MediaState())
         val mediaState: StateFlow<MediaState> = _mediaState.asStateFlow()
 
+        private val artLock = Any()
         private val artScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private var lastArtKey: String? = null
         private var cachedAlbumArt: Bitmap? = null
@@ -166,9 +168,12 @@ class DeskMediaListenerService : NotificationListenerService() {
 
         private fun applySelectedController(appContext: Context, selected: MediaController?) {
             if (selected == null) {
-                artLoadJob?.cancel()
-                lastArtKey = null
-                cachedAlbumArt = null
+                synchronized(artLock) {
+                    artLoadJob?.cancel()
+                    artLoadJob = null
+                    lastArtKey = null
+                    cachedAlbumArt = null
+                }
                 _mediaState.value = MediaState(isActive = false)
                 return
             }
@@ -211,23 +216,63 @@ class DeskMediaListenerService : NotificationListenerService() {
                 append(artUriString.orEmpty())
             }
 
-            val currentArt = if (artKey == lastArtKey) {
-                cachedAlbumArt
-            } else {
-                lastArtKey = artKey
-                val scaledInline = inlineBitmap?.let { downscaleBitmap(it, MAX_ART_PX) }
-                cachedAlbumArt = scaledInline
-                artLoadJob?.cancel()
-                if (scaledInline == null && artUriString != null) {
-                    artLoadJob = artScope.launch {
-                        val loaded = loadBitmapFromUri(appContext, artUriString)
-                        if (lastArtKey == artKey && loaded != null) {
-                            cachedAlbumArt = loaded
-                            _mediaState.value = _mediaState.value.copy(albumArt = loaded)
+            val currentArt = synchronized(artLock) {
+                if (artKey == lastArtKey) {
+                    cachedAlbumArt
+                } else {
+                    lastArtKey = artKey
+                    artLoadJob?.cancel()
+                    artLoadJob = null
+                    if (inlineBitmap != null) {
+                        val longest = max(inlineBitmap.width, inlineBitmap.height)
+                        if (longest <= MAX_ART_PX) {
+                            cachedAlbumArt = inlineBitmap
+                            inlineBitmap
+                        } else {
+                            cachedAlbumArt = null
+                            artLoadJob = artScope.launch {
+                                val scaled = withContext(Dispatchers.Default) {
+                                    runCatching { downscaleBitmap(inlineBitmap, MAX_ART_PX) }.getOrNull()
+                                }
+                                if (scaled != null) {
+                                    val shouldEmit = synchronized(artLock) {
+                                        if (lastArtKey == artKey) {
+                                            cachedAlbumArt = scaled
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    if (shouldEmit) {
+                                        _mediaState.value = _mediaState.value.copy(albumArt = scaled)
+                                    }
+                                }
+                            }
+                            null
                         }
+                    } else {
+                        cachedAlbumArt = null
+                        if (artUriString != null) {
+                            artLoadJob = artScope.launch {
+                                val loaded = loadBitmapFromUri(appContext, artUriString)
+                                if (loaded != null) {
+                                    val shouldEmit = synchronized(artLock) {
+                                        if (lastArtKey == artKey) {
+                                            cachedAlbumArt = loaded
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    if (shouldEmit) {
+                                        _mediaState.value = _mediaState.value.copy(albumArt = loaded)
+                                    }
+                                }
+                            }
+                        }
+                        null
                     }
                 }
-                scaledInline
             }
 
             _mediaState.value = MediaState(
@@ -276,7 +321,11 @@ class DeskMediaListenerService : NotificationListenerService() {
                     readTimeout = ART_HTTP_TIMEOUT_MS
                 }
                 if (connection.responseCode !in 200..299) return null
-                val bytes = connection.inputStream.use { it.readBytes() }
+                val contentLength = connection.contentLengthLong
+                if (contentLength > MAX_ART_DOWNLOAD_BYTES) return null
+                val bytes = connection.inputStream.use { input ->
+                    readBoundedBytes(input, MAX_ART_DOWNLOAD_BYTES)
+                } ?: return null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 val opts = BitmapFactory.Options().apply {
@@ -291,12 +340,26 @@ class DeskMediaListenerService : NotificationListenerService() {
             }
         }
 
-        private fun calculateInSampleSize(width: Int, height: Int, maxSize: Int): Int {
+        private fun readBoundedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+            return out.toByteArray()
+        }
+
+        internal fun calculateInSampleSize(width: Int, height: Int, maxSize: Int): Int {
             var inSampleSize = 1
-            if (width > maxSize || height > maxSize) {
-                val halfW = width / 2
-                val halfH = height / 2
-                while ((halfW / inSampleSize) >= maxSize && (halfH / inSampleSize) >= maxSize) {
+            val longest = max(width, height)
+            if (longest > maxSize && maxSize > 0) {
+                val halfLongest = longest / 2
+                while ((halfLongest / inSampleSize) >= maxSize) {
                     inSampleSize *= 2
                 }
             }

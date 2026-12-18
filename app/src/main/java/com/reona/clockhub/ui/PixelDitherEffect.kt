@@ -27,7 +27,7 @@ import androidx.annotation.RequiresApi
 class PixelDitherEffect(private val target: View) {
 
     private var level = MIN_LEVEL
-    private var effects: Array<RenderEffect> = buildEffects(MIN_LEVEL)
+    private var effects: Array<RenderEffect>? = null
     private var running = false
     private var phaseStep = 0
     private var intervalMs = DEFAULT_INTERVAL_MS
@@ -35,8 +35,9 @@ class PixelDitherEffect(private val target: View) {
     private val switchRunnable = object : Runnable {
         override fun run() {
             if (!running) return
-            phaseStep = (phaseStep + 1) % effects.size
-            target.setRenderEffect(effects[phaseStep])
+            val activeEffects = ensureEffects()
+            phaseStep = (phaseStep + 1) % activeEffects.size
+            target.setRenderEffect(activeEffects[phaseStep])
             target.invalidate()
             target.postDelayed(this, intervalMs)
         }
@@ -45,12 +46,13 @@ class PixelDitherEffect(private val target: View) {
     /** 1..7, from 2x1 stripes (1/2 duty) down to 4x4 (1/16). */
     fun setLevel(value: Int) {
         val clamped = value.coerceIn(MIN_LEVEL, MAX_LEVEL)
-        if (clamped == level) return
+        if (clamped == level && effects != null) return
         level = clamped
         phaseStep = 0
-        effects = buildEffects(clamped)
+        effects = null
         if (running) {
-            target.setRenderEffect(effects[0])
+            val activeEffects = ensureEffects()
+            target.setRenderEffect(activeEffects[0])
             target.invalidate()
         }
     }
@@ -71,8 +73,9 @@ class PixelDitherEffect(private val target: View) {
         running = enabled
         if (enabled) {
             phaseStep = 0
+            val activeEffects = ensureEffects()
             target.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            target.setRenderEffect(effects[0])
+            target.setRenderEffect(activeEffects[0])
             target.invalidate()
             target.postDelayed(switchRunnable, intervalMs)
         } else {
@@ -82,6 +85,9 @@ class PixelDitherEffect(private val target: View) {
             target.invalidate()
         }
     }
+
+    private fun ensureEffects(): Array<RenderEffect> =
+        effects ?: buildEffects(level).also { effects = it }
 
     private fun buildEffects(value: Int): Array<RenderEffect> {
         val (w, h) = cellsFor(value)
@@ -101,7 +107,7 @@ class PixelDitherEffect(private val target: View) {
         const val DEFAULT_INTERVAL_MS = 120_000L
 
         /** Level to cell size: duty cycle falls 1/2, 1/3, 1/4, 1/6, 1/9, 1/12, 1/16. */
-        private fun cellsFor(value: Int): Pair<Int, Int> = when (value) {
+        internal fun cellsFor(value: Int): Pair<Int, Int> = when (value) {
             1 -> 2 to 1
             2 -> 3 to 1
             3 -> 2 to 2
@@ -115,7 +121,7 @@ class PixelDitherEffect(private val target: View) {
          * Slot visiting order, index = y * width + x. Diagonal sweep keeps consecutive
          * slots off the same row; 4x4 uses a Bayer matrix for the most even spread.
          */
-        private fun phaseOrder(w: Int, h: Int): IntArray {
+        internal fun phaseOrder(w: Int, h: Int): IntArray {
             if (w == 4 && h == 4) {
                 return intArrayOf(0, 10, 2, 8, 5, 15, 7, 13, 1, 11, 3, 9, 4, 14, 6, 12)
             }

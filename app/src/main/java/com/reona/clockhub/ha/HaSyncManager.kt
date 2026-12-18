@@ -146,6 +146,8 @@ class HaSyncManager(
         var lastVolumePercent: Int? = null
         var lastReleased: Boolean? = null
         var lastIp: String? = null
+        var lastIpCheckAt = 0L
+        var cachedIp: String? = null
         var lastPhoneBatteryKey: String? = null
         var failureStreak = 0
         var nextAttemptAt = 0L
@@ -159,7 +161,11 @@ class HaSyncManager(
                 val media = mediaState.value
                 val audio = device.audioSnapshot()
                 val mask = device.audioProfileMask()
-                val ip = device.localIpv4()
+                if (lastIpCheckAt == 0L || now - lastIpCheckAt >= IP_POLL_INTERVAL_MS) {
+                    cachedIp = device.localIpv4()
+                    lastIpCheckAt = now
+                }
+                val ip = cachedIp
                 val phoneBattery = device.phoneBattery()
 
                 val sensorReady = state.hasReadings() && state.isOnline(now)
@@ -168,11 +174,13 @@ class HaSyncManager(
                 val humidity = state.humidityPercent
 
                 val sensorElapsed = now - lastSensorAt
-                val sensorChanged = lastSensorAt == 0L ||
-                    (temperature != null &&
-                        abs(temperature - (lastTemperature ?: temperature)) >= TEMP_DELTA_C) ||
-                    (humidity != null &&
-                        abs(humidity - (lastHumidity ?: humidity)) >= HUMIDITY_DELTA_PCT)
+                val sensorChanged = hasSensorChanged(
+                    lastSensorAt = lastSensorAt,
+                    temperature = temperature,
+                    lastTemperature = lastTemperature,
+                    humidity = humidity,
+                    lastHumidity = lastHumidity
+                )
                 val sensorDue = sensorReady && (
                     lastSensorAt == 0L ||
                         sensorElapsed >= MAX_PUSH_INTERVAL_MS ||
@@ -217,7 +225,7 @@ class HaSyncManager(
                         now = now
                     )
 
-                    val error = withContext(Dispatchers.IO) {
+                    val outcome = withContext(Dispatchers.IO) {
                         pushSnapshot(
                             client = client,
                             snapshot = snapshot,
@@ -229,32 +237,33 @@ class HaSyncManager(
                         )
                     }
 
-                    if (error == null) {
-                        if (sensorDue) {
-                            lastSensorAt = now
-                            lastTemperature = temperature ?: lastTemperature
-                            lastHumidity = humidity ?: lastHumidity
-                            if (includeBattery) {
-                                lastBattery = state.batteryPercent
-                                lastBatteryAt = now
-                            }
-                            if (includeRssi) {
-                                lastRssi = state.rssi
-                                lastRssiAt = now
-                            }
-                        }
-                        if (luxDue) {
-                            lastLux = lux
-                            lastLuxAt = now
-                        }
-                        if (deviceDue) {
-                            lastDeviceAt = now
-                            lastMediaKey = mediaKey
-                            lastVolumePercent = audio.percent
-                            lastReleased = released
-                            lastPhoneBatteryKey = phoneBatteryKey
-                            lastIp = ip ?: lastIp
-                        }
+                    if (sensorDue && outcome.sensorOk) {
+                        lastSensorAt = now
+                        lastTemperature = temperature ?: lastTemperature
+                        lastHumidity = humidity ?: lastHumidity
+                    }
+                    if (includeBattery && outcome.batteryOk) {
+                        lastBattery = state.batteryPercent
+                        lastBatteryAt = now
+                    }
+                    if (includeRssi && outcome.rssiOk) {
+                        lastRssi = state.rssi
+                        lastRssiAt = now
+                    }
+                    if (luxDue && outcome.lightOk) {
+                        lastLux = lux
+                        lastLuxAt = now
+                    }
+                    if (deviceDue && outcome.deviceOk) {
+                        lastDeviceAt = now
+                        lastMediaKey = mediaKey
+                        lastVolumePercent = audio.percent
+                        lastReleased = released
+                        lastPhoneBatteryKey = phoneBatteryKey
+                        lastIp = ip ?: lastIp
+                    }
+
+                    if (outcome.pushedAny && outcome.firstError == null) {
                         failureStreak = 0
                         _status.update {
                             it.copy(
@@ -265,14 +274,23 @@ class HaSyncManager(
                                 consecutiveFailures = 0
                             )
                         }
-                    } else {
+                    } else if (outcome.pushedAny) {
+                        _status.update {
+                            it.copy(
+                                configured = true,
+                                running = true,
+                                lastSuccessMs = now,
+                                lastError = outcome.firstError
+                            )
+                        }
+                    } else if (outcome.firstError != null) {
                         failureStreak++
                         nextAttemptAt = now + backoffMs(failureStreak)
                         _status.update {
                             it.copy(
                                 configured = true,
                                 running = true,
-                                lastError = error,
+                                lastError = outcome.firstError,
                                 consecutiveFailures = failureStreak
                             )
                         }
@@ -284,15 +302,15 @@ class HaSyncManager(
         }
     }
 
-    /**
-     * A move of ≥10 lx is worth reporting; so is a crossing of the night-mode threshold, however
-     * small, because that is exactly the edge a light automation triggers on.
-     */
-    private fun luxChanged(lux: Float, lastLux: Float?, threshold: Float): Boolean {
-        if (lastLux == null) return true
-        if (abs(lux - lastLux) >= LUX_DELTA_LUX) return true
-        return (lastLux < threshold) != (lux < threshold)
-    }
+    private data class PushOutcome(
+        val sensorOk: Boolean,
+        val batteryOk: Boolean,
+        val rssiOk: Boolean,
+        val lightOk: Boolean,
+        val deviceOk: Boolean,
+        val pushedAny: Boolean,
+        val firstError: String?
+    )
 
     /** Identity of a media snapshot for change detection; the album-art bitmap is deliberately out. */
     private fun mediaKey(media: MediaState): String = buildString {
@@ -309,7 +327,7 @@ class HaSyncManager(
         append(battery.temperatureC?.let { (it * 2.0).toInt() } ?: -1)
     }
 
-    /** Returns null when at least one entity reached HA, else the first error. */
+    /** Tracks per-channel delivery so a failed channel is retried rather than marked synced. */
     private fun pushSnapshot(
         client: HaClient,
         snapshot: Snapshot,
@@ -318,14 +336,23 @@ class HaSyncManager(
         includeRssi: Boolean,
         includeLight: Boolean,
         includeDevice: Boolean
-    ): String? {
+    ): PushOutcome {
         var firstError: String? = null
         var pushedAny = false
+        var sensorOk = true
+        var batteryOk = true
+        var rssiOk = true
+        var lightOk = true
+        var deviceOk = true
 
-        fun push(entityId: String, value: String, attributes: JSONObject) {
+        fun push(entityId: String, value: String, attributes: JSONObject): Boolean {
             val result = client.pushState(entityId, value, attributes)
-            if (result.ok) pushedAny = true
-            else if (firstError == null) firstError = result.message
+            if (result.ok) {
+                pushedAny = true
+            } else if (firstError == null) {
+                firstError = result.message
+            }
+            return result.ok
         }
 
         val state = snapshot.sensor
@@ -333,7 +360,7 @@ class HaSyncManager(
 
         if (includeLight) {
             snapshot.light.lux?.let { lux ->
-                push(
+                lightOk = push(
                     ENTITY_ILLUMINANCE,
                     String.format(Locale.US, "%.0f", lux),
                     lightAttributes(snapshot.light, now)
@@ -348,34 +375,40 @@ class HaSyncManager(
 
         if (includeSensor) {
             state.temperatureC?.let { temperature ->
-                push(
-                    ENTITY_TEMPERATURE,
-                    String.format(Locale.US, "%.2f", temperature),
-                    baseAttributes(state, now)
-                        .put("friendly_name", "室内温度")
-                        .put("device_class", "temperature")
-                        .put("state_class", "measurement")
-                        .put("unit_of_measurement", "°C")
-                        .put("icon", "mdi:thermometer")
-                )
+                if (!push(
+                        ENTITY_TEMPERATURE,
+                        String.format(Locale.US, "%.2f", temperature),
+                        baseAttributes(state, now)
+                            .put("friendly_name", "室内温度")
+                            .put("device_class", "temperature")
+                            .put("state_class", "measurement")
+                            .put("unit_of_measurement", "°C")
+                            .put("icon", "mdi:thermometer")
+                    )
+                ) {
+                    sensorOk = false
+                }
             }
 
             state.humidityPercent?.let { humidity ->
-                push(
-                    ENTITY_HUMIDITY,
-                    String.format(Locale.US, "%.1f", humidity),
-                    baseAttributes(state, now)
-                        .put("friendly_name", "室内湿度")
-                        .put("device_class", "humidity")
-                        .put("state_class", "measurement")
-                        .put("unit_of_measurement", "%")
-                        .put("icon", "mdi:water-percent")
-                )
+                if (!push(
+                        ENTITY_HUMIDITY,
+                        String.format(Locale.US, "%.1f", humidity),
+                        baseAttributes(state, now)
+                            .put("friendly_name", "室内湿度")
+                            .put("device_class", "humidity")
+                            .put("state_class", "measurement")
+                            .put("unit_of_measurement", "%")
+                            .put("icon", "mdi:water-percent")
+                    )
+                ) {
+                    sensorOk = false
+                }
             }
 
             if (includeBattery) {
                 state.batteryPercent?.let { battery ->
-                    push(
+                    batteryOk = push(
                         ENTITY_BATTERY,
                         battery.toString(),
                         baseAttributes(state, now)
@@ -390,7 +423,7 @@ class HaSyncManager(
 
             if (includeRssi) {
                 state.rssi?.let { rssi ->
-                    push(
+                    rssiOk = push(
                         ENTITY_RSSI,
                         rssi.toString(),
                         baseAttributes(state, now)
@@ -405,10 +438,22 @@ class HaSyncManager(
         }
 
         if (includeDevice) {
-            pushDevice(snapshot, ::push)
+            pushDevice(snapshot) { entityId, value, attributes ->
+                if (!push(entityId, value, attributes)) {
+                    deviceOk = false
+                }
+            }
         }
 
-        return if (pushedAny) null else firstError
+        return PushOutcome(
+            sensorOk = sensorOk,
+            batteryOk = batteryOk,
+            rssiOk = rssiOk,
+            lightOk = lightOk,
+            deviceOk = deviceOk,
+            pushedAny = pushedAny,
+            firstError = firstError
+        )
     }
 
     /**
@@ -578,6 +623,7 @@ class HaSyncManager(
 
         private const val MEDIA_IDLE_STATE = "无媒体"
         private const val TICK_MS = 3_000L
+        private const val IP_POLL_INTERVAL_MS = 15_000L
         private const val MIN_PUSH_INTERVAL_MS = 10_000L
         private const val MAX_PUSH_INTERVAL_MS = 30_000L
         private const val LUX_MAX_PUSH_INTERVAL_MS = 60_000L
@@ -585,7 +631,35 @@ class HaSyncManager(
         private const val SLOW_FIELD_INTERVAL_MS = 600_000L
         private const val TEMP_DELTA_C = 0.2
         private const val HUMIDITY_DELTA_PCT = 1.0
+        // Tolerate IEEE-754 rounding (e.g. 23.2 - 23.0 == 0.1999999999999993 < 0.2).
+        private const val DOUBLE_EPSILON = 1e-9
         private const val LUX_DELTA_LUX = 10f
         private val BACKOFF_MS = longArrayOf(5_000L, 10_000L, 30_000L, 60_000L)
+
+        /**
+         * Returns true on the very first push, when a previously null reading arrives for the first
+         * time, or when temperature/humidity moves past its reporting threshold.
+         */
+        internal fun hasSensorChanged(
+            lastSensorAt: Long,
+            temperature: Double?,
+            lastTemperature: Double?,
+            humidity: Double?,
+            lastHumidity: Double?
+        ): Boolean = lastSensorAt == 0L ||
+            (temperature != null &&
+                (lastTemperature == null || abs(temperature - lastTemperature) >= TEMP_DELTA_C - DOUBLE_EPSILON)) ||
+            (humidity != null &&
+                (lastHumidity == null || abs(humidity - lastHumidity) >= HUMIDITY_DELTA_PCT - DOUBLE_EPSILON))
+
+        /**
+         * A move of ≥10 lx is worth reporting; so is a crossing of the night-mode threshold, however
+         * small, because that is exactly the edge a light automation triggers on.
+         */
+        internal fun luxChanged(lux: Float, lastLux: Float?, threshold: Float): Boolean {
+            if (lastLux == null) return true
+            if (abs(lux - lastLux) >= LUX_DELTA_LUX) return true
+            return (lastLux < threshold) != (lux < threshold)
+        }
     }
 }

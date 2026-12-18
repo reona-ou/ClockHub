@@ -27,6 +27,13 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -171,6 +178,7 @@ class ControlServer(
 
     private var serverSocket: ServerSocket? = null
     private var thread: Thread? = null
+    private var workerPool: ExecutorService? = null
     private var startedAtMs = 0L
 
     /** Starts, stops, or rebinds the server to match the current settings. */
@@ -208,8 +216,22 @@ class ControlServer(
         serverSocket = socket
         startedAtMs = System.currentTimeMillis()
         running = true
+        val workerCounter = AtomicInteger(1)
+        val pool = ThreadPoolExecutor(
+            WORKER_CORE_THREADS,
+            WORKER_MAX_THREADS,
+            30L,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue(WORKER_QUEUE_CAPACITY),
+            ThreadFactory { runnable ->
+                Thread(runnable, "clockhub-ha-worker-${workerCounter.getAndIncrement()}").apply {
+                    isDaemon = true
+                }
+            }
+        ).apply { allowCoreThreadTimeOut(true) }
+        workerPool = pool
         _status.value = Status(running = true, port = port)
-        thread = Thread({ acceptLoop(socket) }, "clockhub-ha-http").apply {
+        thread = Thread({ acceptLoop(socket, pool) }, "clockhub-ha-http").apply {
             isDaemon = true
             start()
         }
@@ -223,12 +245,14 @@ class ControlServer(
         } catch (_: Exception) {
         }
         serverSocket = null
+        workerPool?.shutdownNow()
+        workerPool = null
         thread = null
         startedAtMs = 0L
         _status.update { it.copy(running = false) }
     }
 
-    private fun acceptLoop(socket: ServerSocket) {
+    private fun acceptLoop(socket: ServerSocket, pool: ExecutorService) {
         while (running) {
             val client = try {
                 socket.accept()
@@ -236,14 +260,23 @@ class ControlServer(
                 if (!running) break else continue
             }
             try {
-                handle(client)
-            } catch (_: Exception) {
-                // A malformed request must never tear down the listener.
-            } finally {
-                try {
-                    client.close()
-                } catch (_: Exception) {
+                pool.execute {
+                    try {
+                        handle(client)
+                    } catch (_: Exception) {
+                        // A malformed request must never tear down the listener.
+                    } finally {
+                        try {
+                            client.close()
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
+            } catch (_: RejectedExecutionException) {
+                runCatching {
+                    respond(client.getOutputStream(), 503, JSONObject().put("ok", false).put("error", "server_busy"))
+                }
+                runCatching { client.close() }
             }
         }
     }
@@ -263,9 +296,14 @@ class ControlServer(
         val target = parts[1]
 
         val headers = HashMap<String, String>()
+        var headerCount = 0
         while (true) {
             val line = readLine(input) ?: break
             if (line.isEmpty()) break
+            if (++headerCount > MAX_HEADERS) {
+                respond(output, 400, JSONObject().put("ok", false).put("error", "too_many_headers"))
+                return
+            }
             val separator = line.indexOf(':')
             if (separator > 0) {
                 headers[line.substring(0, separator).trim().lowercase(Locale.US)] =
@@ -274,8 +312,27 @@ class ControlServer(
         }
 
         val path = target.substringBefore('?')
-        val query = parseQuery(target.substringAfter('?', ""))
-        val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, MAX_BODY_CHARS) ?: 0
+        val query = try {
+            parseQuery(target.substringAfter('?', ""))
+        } catch (_: IllegalArgumentException) {
+            respond(output, 400, JSONObject().put("ok", false).put("error", "bad_query"))
+            return
+        }
+        val rawContentLengthHeader = headers["content-length"]
+        val contentLength = if (rawContentLengthHeader != null) {
+            val parsed = rawContentLengthHeader.toIntOrNull()
+            if (parsed == null || parsed < 0) {
+                respond(output, 400, JSONObject().put("ok", false).put("error", "bad_content_length"))
+                return
+            }
+            if (parsed > MAX_BODY_CHARS) {
+                respond(output, 413, JSONObject().put("ok", false).put("error", "payload_too_large"))
+                return
+            }
+            parsed
+        } else {
+            0
+        }
         val body = if (contentLength > 0) readBody(input, contentLength) else ""
         val suppliedToken = headers["x-clockhub-token"]
             ?: headers["authorization"]?.removePrefix("Bearer ")?.trim()
@@ -1209,6 +1266,7 @@ class ControlServer(
         401 -> "Unauthorized"
         403 -> "Forbidden"
         404 -> "Not Found"
+        413 -> "Payload Too Large"
         500 -> "Internal Server Error"
         503 -> "Service Unavailable"
         else -> "Error"
@@ -1218,6 +1276,10 @@ class ControlServer(
         const val DEFAULT_PORT = 8765
 
         private const val BACKLOG = 8
+        private const val WORKER_CORE_THREADS = 2
+        private const val WORKER_MAX_THREADS = 4
+        private const val WORKER_QUEUE_CAPACITY = 16
+        private const val MAX_HEADERS = 64
         private const val READ_TIMEOUT_MS = 4_000
         private const val MAX_LINE_CHARS = 2_048
         private const val MAX_BODY_CHARS = 16_384

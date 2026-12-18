@@ -30,6 +30,7 @@ object BleAdvertiser {
     private const val START_CONFIRM_TIMEOUT_MS = 1_500L
 
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var activeCallback: AdvertiseCallback? = null
@@ -101,7 +102,12 @@ object BleAdvertiser {
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<BleAdvertiseSpec.Result?>()
 
-        val posted = Handler(Looper.getMainLooper()).post {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            startAdvertising(appContext, settings, data, latch, resultRef)
+            return resultRef.get() ?: BleAdvertiseSpec.Result(true, "advertising_requested")
+        }
+
+        val posted = mainHandler.post {
             startAdvertising(appContext, settings, data, latch, resultRef)
         }
         if (!posted) return BleAdvertiseSpec.Result(false, "main_looper_unavailable")

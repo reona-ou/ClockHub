@@ -392,7 +392,7 @@
                             android:ellipsize="marquee"
                             android:focusable="true"
                             android:focusableInTouchMode="true"
-                            android:marqueeRepeatLimit="marquee_forever"
+                            android:marqueeRepeatLimit="2"
                             android:scrollHorizontally="true"
                             android:singleLine="true"
                             android:textColor="@color/text_primary"

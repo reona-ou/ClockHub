@@ -149,7 +149,8 @@ class AppUpdateManager(context: Context) {
                     val buf = ByteArray(16 * 1024)
                     while (true) {
                         val read = input.read(buf)
-                        if (read <= 0) break
+                        if (read == -1) break
+                        if (read == 0) continue
                         output.write(buf, 0, read)
                         downloaded += read
                         if (totalBytes > 0L) {
@@ -162,6 +163,12 @@ class AppUpdateManager(context: Context) {
                     }
                     output.flush()
                 }
+            }
+            if (totalBytes > 0L && downloaded != totalBytes) {
+                target.delete()
+                return@withContext Result.failure(
+                    java.io.IOException("下载不完整（$downloaded/$totalBytes 字节）")
+                )
             }
             onProgress(100)
             Result.success(target)

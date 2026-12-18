@@ -631,8 +631,13 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
         val prefs = container.prefsManager
         binding.switchHaEnabled.isChecked = prefs.haEnabled
         binding.etHaBaseUrl.setText(prefs.haBaseUrl.orEmpty())
-        binding.etHaToken.setText(prefs.haToken.orEmpty())
         binding.switchHaControl.isChecked = prefs.haControlEnabled
+        lifecycleScope.launch {
+            val savedToken = withContext(Dispatchers.IO) { prefs.haToken.orEmpty() }
+            if (binding.etHaToken.text.isNullOrEmpty() && savedToken.isNotEmpty()) {
+                binding.etHaToken.setText(savedToken)
+            }
+        }
 
         binding.switchHaEnabled.setOnCheckedChangeListener { _, checked ->
             prefs.haEnabled = checked
@@ -720,12 +725,12 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
 
         val prefs = container.prefsManager
         prefs.haBaseUrl = url
-        prefs.haToken = token
         binding.etHaBaseUrl.setText(url)
         binding.textHaSyncStatus.text = "正在测试连接…"
 
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
+                prefs.haToken = token
                 HaClient.create(url, token)?.ping()
             }
             container.applyHaConfiguration()

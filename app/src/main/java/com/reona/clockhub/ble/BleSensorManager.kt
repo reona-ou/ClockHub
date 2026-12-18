@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
 /**
@@ -112,8 +113,7 @@ class BleSensorManager(context: Context) {
     @Volatile
     private var scanStartedElapsedMs: Long = 0L
 
-    @Volatile
-    private var silentRetryCount: Int = 0
+    private val silentRetryCount = AtomicInteger(0)
 
     private var currentCallback: ScanCallback? = null
     private var discoveryTimeoutJob: Job? = null
@@ -131,7 +131,7 @@ class BleSensorManager(context: Context) {
                         currentCallback = null
                         activeMode = ScanMode.NONE
                     }
-                    silentRetryCount = 0
+                    silentRetryCount.set(0)
                     matchStrategy = MatchStrategy.ADDRESS_FILTER
                     pendingRestartJob?.cancel()
                     pendingRestartJob = null
@@ -203,7 +203,7 @@ class BleSensorManager(context: Context) {
         if (monitoredMac != null && monitoredMac != normalized) {
             // Binding changed: forget the previous device's health/fallback state.
             lastPacketElapsedMs = 0L
-            silentRetryCount = 0
+            silentRetryCount.set(0)
             matchStrategy = MatchStrategy.ADDRESS_FILTER
         }
         _sensorState.update { current ->
@@ -228,7 +228,7 @@ class BleSensorManager(context: Context) {
         monitoredMac = normalized
         if (macChanged) {
             matchStrategy = MatchStrategy.ADDRESS_FILTER
-            silentRetryCount = 0
+            silentRetryCount.set(0)
             lastPacketElapsedMs = 0L
         }
         _sensorState.update { current ->
@@ -245,7 +245,7 @@ class BleSensorManager(context: Context) {
             return
         }
 
-        silentRetryCount = 0
+        silentRetryCount.set(0)
         pendingRestartJob?.cancel()
         pendingRestartJob = null
         launchMonitorScan()
@@ -264,7 +264,7 @@ class BleSensorManager(context: Context) {
         }
         _isMonitoring.value = false
         scanStartedElapsedMs = 0L
-        silentRetryCount = 0
+        silentRetryCount.set(0)
     }
 
     @SuppressLint("MissingPermission")
@@ -437,11 +437,11 @@ class BleSensorManager(context: Context) {
     private fun scheduleMonitorRestart() {
         if (pendingRestartJob?.isActive == true) return
         // Two fruitless address-filtered attempts mean the filter itself is the problem.
-        if (silentRetryCount >= 2 && matchStrategy == MatchStrategy.ADDRESS_FILTER) {
+        val attempt = silentRetryCount.incrementAndGet()
+        if (attempt > 2 && matchStrategy == MatchStrategy.ADDRESS_FILTER) {
             matchStrategy = MatchStrategy.ANY_ADDRESS
         }
-        silentRetryCount++
-        val delayMs = RESTART_BACKOFF_MS[min(silentRetryCount, RESTART_BACKOFF_MS.size) - 1]
+        val delayMs = RESTART_BACKOFF_MS[min(attempt, RESTART_BACKOFF_MS.size) - 1]
         pendingRestartJob = scope.launch {
             delay(delayMs)
             launchMonitorScan()
@@ -496,7 +496,7 @@ class BleSensorManager(context: Context) {
             ScanMode.MONITOR -> {
                 if (mac == monitoredMac) {
                     lastPacketElapsedMs = SystemClock.elapsedRealtime()
-                    silentRetryCount = 0
+                    silentRetryCount.set(0)
                     // Packets started flowing again; a queued restart would only create a gap.
                     pendingRestartJob?.cancel()
                     pendingRestartJob = null
@@ -514,19 +514,23 @@ class BleSensorManager(context: Context) {
             }
 
             ScanMode.DISCOVERY -> {
-                val existing = discoveredMap[mac]
-                val updated = existing?.merge(packet, name, rssi, now)
-                    ?: DiscoveredBleDevice(
-                        macAddress = mac,
-                        name = name,
-                        rssi = rssi,
-                        temperatureC = packet.temperatureC,
-                        humidityPercent = packet.humidityPercent,
-                        batteryPercent = packet.batteryPercent,
-                        lastSeenMs = now
-                    )
-                discoveredMap[mac] = updated
-                _discoveredDevices.value = discoveredMap.values.sortedByDescending { it.rssi }
+                val snapshot = synchronized(scanLock) {
+                    if (activeMode != ScanMode.DISCOVERY) return
+                    val existing = discoveredMap[mac]
+                    val updated = existing?.merge(packet, name, rssi, now)
+                        ?: DiscoveredBleDevice(
+                            macAddress = mac,
+                            name = name,
+                            rssi = rssi,
+                            temperatureC = packet.temperatureC,
+                            humidityPercent = packet.humidityPercent,
+                            batteryPercent = packet.batteryPercent,
+                            lastSeenMs = now
+                        )
+                    discoveredMap[mac] = updated
+                    discoveredMap.values.sortedByDescending { it.rssi }
+                }
+                _discoveredDevices.value = snapshot
             }
 
             ScanMode.NONE -> Unit

@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.TransitionDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -19,6 +22,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -35,6 +40,7 @@ import com.reona.clockhub.model.ScreenBanner
 import com.reona.clockhub.model.ScreenControlState
 import com.reona.clockhub.model.SensorState
 import com.reona.clockhub.model.WeatherState
+import com.reona.clockhub.ui.NightModePolicy
 import com.reona.clockhub.ui.PixelDitherEffect
 import com.reona.clockhub.ui.WeatherIconMapper
 import com.reona.clockhub.util.AppContainer
@@ -44,10 +50,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -66,10 +73,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private var audioManager: AudioManager? = null
 
-    private var lightDarkSinceMs: Long = 0L
-    private var isLightNightActive: Boolean = false
+    private var lightHysteresis = NightModePolicy.LightHysteresisState()
+    private var lightDarkHoldJob: Job? = null
     private var isScheduledNightActive: Boolean = false
+    private var lastNightActive: Boolean = false
     private var currentAppliedBrightness: Float = -1f
+    private var nightBrightnessOverride: Float? = null
+    private var pendingDayBrightnessToPersist: Float? = null
 
     private var pixelShiftIndex: Int = 0
     private var pixelShiftTick: Int = 0
@@ -77,15 +87,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var deepSleepActive: Boolean = false
     private var deepSleepWakeUntilMs: Long = 0L
     private var deepSleepWakeJob: Job? = null
+    private var lastSleepOverride: Boolean? = null
     private var brightnessHudHideJob: Job? = null
     private var bannerHideJob: Job? = null
     private var lastBannerId: Long = 0L
     private var lastBrightnessNonce: Long = 0L
     private var refreshRateLockJob: Job? = null
-    private var weatherForceTriggerJob: Job? = null
     private var lastHolidayDate: LocalDate? = null
     private var cachedMusicShortcut: MusicShortcut? = null
     private var musicShortcutResolved: Boolean = false
+    private var lastRenderedSensorKey: SensorRenderKey? = null
+    private var lastRenderedAlbumArt: Bitmap? = null
+
+    private data class SensorRenderKey(
+        val boundMac: String?,
+        val label: String?,
+        val state: SensorState,
+        val online: Boolean,
+        val hasBlePerm: Boolean,
+        val btEnabled: Boolean,
+        val monitoring: Boolean
+    )
 
     private data class MusicShortcut(
         val label: CharSequence,
@@ -152,7 +174,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         renderMediaState(DeskMediaListenerService.mediaState.value)
 
         prefs.getCachedWeather()?.let { renderWeatherState(it) }
-        triggerWeatherLoopReset()
 
         // Passenger on the app-scoped monitor: it samples on its own for HA, we only attach
         // while visible so the night-mode hysteresis keeps receiving raw events.
@@ -160,8 +181,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (prefs.lightSensorEnabled && lightMonitor.attach(this)) {
             lightMonitor.state.value.rawLux?.let { evaluateLightLevel(it) }
         } else {
-            isLightNightActive = false
-            lightDarkSinceMs = 0L
+            lightDarkHoldJob?.cancel()
+            lightDarkHoldJob = null
+            lightHysteresis = NightModePolicy.LightHysteresisState()
         }
 
         val batteryIntent = registerReceiver(
@@ -182,6 +204,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onStop() {
         refreshRateLockJob?.cancel()
+        lightDarkHoldJob?.cancel()
+        lightDarkHoldJob = null
         container.bleSensorManager.stopMonitoring()
         container.ambientLightMonitor.detach(this)
         setDitherEnabled(false)
@@ -213,40 +237,44 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun evaluateLightLevel(lux: Float) {
         val prefs = container.prefsManager
         if (!prefs.lightSensorEnabled) {
-            isLightNightActive = false
-            lightDarkSinceMs = 0L
+            lightDarkHoldJob?.cancel()
+            lightDarkHoldJob = null
+            lightHysteresis = NightModePolicy.LightHysteresisState()
             evaluateNightMode()
             return
         }
 
-        val threshold = prefs.lightThresholdLux
         val now = System.currentTimeMillis()
+        val prev = lightHysteresis
+        val next = NightModePolicy.evaluateLightSample(
+            current = prev,
+            lux = lux,
+            thresholdLux = prefs.lightThresholdLux,
+            nowMs = now
+        )
+        lightHysteresis = next
 
-        when {
-            lux < threshold -> {
-                if (lightDarkSinceMs == 0L) {
-                    lightDarkSinceMs = now
-                }
-                if (!isLightNightActive && (now - lightDarkSinceMs) >= LIGHT_DARK_HOLD_MS) {
-                    isLightNightActive = true
+        if (next.isLightNightActive || next.lightDarkSinceMs == 0L) {
+            lightDarkHoldJob?.cancel()
+            lightDarkHoldJob = null
+        } else if (prev.lightDarkSinceMs == 0L || lightDarkHoldJob?.isActive != true) {
+            val remainingMs = (NightModePolicy.LIGHT_DARK_HOLD_MS - (now - next.lightDarkSinceMs)).coerceAtLeast(0L)
+            lightDarkHoldJob?.cancel()
+            lightDarkHoldJob = lifecycleScope.launch {
+                delay(remainingMs)
+                val updated = NightModePolicy.evaluatePendingDarkHold(
+                    current = lightHysteresis,
+                    nowMs = System.currentTimeMillis()
+                )
+                if (updated.isLightNightActive != lightHysteresis.isLightNightActive) {
+                    lightHysteresis = updated
                     evaluateNightMode()
                 }
             }
+        }
 
-            lux > threshold + LIGHT_HYSTERESIS_LUX -> {
-                lightDarkSinceMs = 0L
-                if (isLightNightActive) {
-                    isLightNightActive = false
-                    evaluateNightMode()
-                }
-            }
-
-            else -> {
-                // Within hysteresis deadband; reset pending dark timer if not yet dimmed
-                if (!isLightNightActive) {
-                    lightDarkSinceMs = 0L
-                }
-            }
+        if (next.isLightNightActive != prev.isLightNightActive) {
+            evaluateNightMode()
         }
     }
 
@@ -317,8 +345,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                             val newBrightness = (startBrightness + deltaFraction)
                                 .coerceIn(0.01f, prefs.maxBrightness)
                             applyWindowBrightness(newBrightness)
-                            if (!isNightActive()) {
-                                prefs.dayBrightness = newBrightness
+                            if (effectiveNightActive()) {
+                                nightBrightnessOverride = newBrightness
+                            } else {
+                                pendingDayBrightnessToPersist = newBrightness
                             }
                             val percent = (newBrightness * 100f).roundToInt().coerceIn(1, 100)
                             showHud("亮度 $percent%")
@@ -346,6 +376,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                pendingDayBrightnessToPersist?.let { value ->
+                    container.prefsManager.dayBrightness = value
+                    pendingDayBrightnessToPersist = null
+                }
                 if (activeSwipeMode != SwipeMode.NONE) {
                     activeSwipeMode = SwipeMode.NONE
                     candidateSwipeMode = SwipeMode.NONE
@@ -440,15 +474,36 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 openMusicShortcut()
             }
         }
-        binding.btnMediaPrev.setOnClickListener {
+        binding.btnMediaPrev.setOnClickListener { btn ->
+            animateMediaButtonTap(btn)
             DeskMediaListenerService.skipToPrevious(this)
         }
-        binding.btnMediaPlayPause.setOnClickListener {
+        binding.btnMediaPlayPause.setOnClickListener { btn ->
+            animateMediaButtonTap(btn)
             DeskMediaListenerService.togglePlayPause(this)
         }
-        binding.btnMediaNext.setOnClickListener {
+        binding.btnMediaNext.setOnClickListener { btn ->
+            animateMediaButtonTap(btn)
             DeskMediaListenerService.skipToNext(this)
         }
+    }
+
+    private fun animateMediaButtonTap(view: View) {
+        view.animate().cancel()
+        view.animate()
+            .scaleX(0.92f)
+            .scaleY(0.92f)
+            .setDuration(80L)
+            .setInterpolator(DECELERATE)
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(110L)
+                    .setInterpolator(FAST_OUT_SLOW_IN)
+                    .start()
+            }
+            .start()
     }
 
     private fun setupGestures() {
@@ -536,12 +591,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun triggerWeatherLoopReset() {
-        weatherForceTriggerJob?.cancel()
-        weatherForceTriggerJob = lifecycleScope.launch {
-            fetchWeatherOnce()
-        }
-    }
 
     private suspend fun runWeatherLoop() {
         while (true) {
@@ -619,6 +668,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun renderSensorState(state: SensorState) {
         val boundMac = container.prefsManager.boundMac
+        val label = container.prefsManager.getSensorDisplayName()
+            ?: getString(R.string.indoor_title)
+        val online = state.isOnline()
+        val ble = container.bleSensorManager
+        val hasBlePerm = ble.hasBleScanPermission()
+        val btEnabled = ble.isBluetoothEnabled()
+        val monitoring = ble.isMonitoring.value
+        val renderKey = SensorRenderKey(
+            boundMac = boundMac,
+            label = label,
+            state = state,
+            online = online,
+            hasBlePerm = hasBlePerm,
+            btEnabled = btEnabled,
+            monitoring = monitoring
+        )
+        if (renderKey == lastRenderedSensorKey) return
+        lastRenderedSensorKey = renderKey
+
         if (boundMac.isNullOrBlank()) {
             binding.textIndoorLabel.text = getString(R.string.indoor_title)
             binding.indoorReadingsGroup.visibility = View.GONE
@@ -628,22 +696,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             return
         }
 
-        val label = container.prefsManager.getSensorDisplayName()
-            ?: getString(R.string.indoor_title)
         binding.textIndoorLabel.text = label
         binding.indoorReadingsGroup.visibility = View.VISIBLE
         binding.textSensorHint.visibility = View.GONE
 
-        val online = state.isOnline()
         if (!state.hasReadings()) {
             binding.textIndoorTemp.text = "--.-°C"
             binding.textIndoorHumidity.text = "--.-%"
             binding.indoorReadingsGroup.alpha = 0.55f
-            val ble = container.bleSensorManager
             binding.textSensorMeta.text = when {
-                !ble.hasBleScanPermission() -> getString(R.string.indoor_need_ble_permission)
-                !ble.isBluetoothEnabled() -> getString(R.string.indoor_bt_off)
-                ble.isMonitoring.value -> getString(R.string.indoor_waiting_packet)
+                !hasBlePerm -> getString(R.string.indoor_need_ble_permission)
+                !btEnabled -> getString(R.string.indoor_bt_off)
+                monitoring -> getString(R.string.indoor_waiting_packet)
                 else -> getString(R.string.indoor_scan_retrying)
             }
             tintStatusDot(binding.viewSensorStatusDot, R.color.status_offline)
@@ -709,7 +773,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         binding.textWeatherDetails.text = parts.joinToString("  ·  ")
 
         if (state.updatedAtMs > 0L) {
-            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(state.updatedAtMs))
+            val timeStr = Instant.ofEpochMilli(state.updatedAtMs)
+                .atZone(ZoneId.systemDefault())
+                .format(TIME_FORMATTER)
             binding.textWeatherUpdated.text = if (state.isFromCache) {
                 timeStr + getString(R.string.weather_cache_suffix)
             } else {
@@ -731,6 +797,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun renderMediaState(state: MediaState) {
         val permitted = DeskMediaListenerService.isNotificationListenerEnabled(this)
         if (!permitted || !state.isActive) {
+            lastRenderedAlbumArt = null
+            binding.textMediaTitle.isSelected = false
             val shortcut = resolveMusicShortcut()
             if (shortcut == null) {
                 binding.cardMedia.visibility = View.GONE
@@ -751,23 +819,41 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         binding.cardMedia.visibility = View.VISIBLE
         binding.mediaShortcutGroup.visibility = View.GONE
         binding.mediaActiveGroup.visibility = View.VISIBLE
-        if (state.albumArt != null) {
-            binding.imageMediaArt.setImageBitmap(state.albumArt)
-            binding.imageMediaArt.visibility = View.VISIBLE
-            binding.viewMediaArtScrim.visibility = View.VISIBLE
-        } else {
-            binding.imageMediaArt.setImageDrawable(null)
-            binding.imageMediaArt.visibility = View.GONE
-            binding.viewMediaArtScrim.visibility = View.GONE
-        }
+        updateAlbumArtWithCrossfade(state.albumArt)
         binding.textMediaTitle.text = state.title.ifBlank { getString(R.string.media_unknown_title) }
-        binding.textMediaTitle.isSelected = true
+        binding.textMediaTitle.isSelected = state.isPlaying && !effectiveNightActive()
         binding.textMediaArtist.text = state.artist.ifBlank { getString(R.string.media_unknown_artist) }
         binding.btnMediaPlayPause.setIconResource(
             if (state.isPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play
         )
         // A card that just became visible must respect an active night minimal layout
         syncNightMinimalAlpha(animated = false)
+    }
+
+    private fun updateAlbumArtWithCrossfade(newArt: Bitmap?) {
+        if (newArt == null) {
+            lastRenderedAlbumArt = null
+            binding.imageMediaArt.setImageDrawable(null)
+            binding.imageMediaArt.visibility = View.GONE
+            binding.viewMediaArtScrim.visibility = View.GONE
+            return
+        }
+        val previous = lastRenderedAlbumArt
+        if (previous === newArt && binding.imageMediaArt.visibility == View.VISIBLE) {
+            return
+        }
+        lastRenderedAlbumArt = newArt
+        binding.imageMediaArt.visibility = View.VISIBLE
+        binding.viewMediaArtScrim.visibility = View.VISIBLE
+        val nextDrawable = BitmapDrawable(resources, newArt)
+        if (previous != null) {
+            val transition = TransitionDrawable(arrayOf(BitmapDrawable(resources, previous), nextDrawable))
+            transition.isCrossFadeEnabled = true
+            binding.imageMediaArt.setImageDrawable(transition)
+            transition.startTransition(ALBUM_ART_CROSSFADE_MS)
+        } else {
+            binding.imageMediaArt.setImageDrawable(nextDrawable)
+        }
     }
 
     private fun performPixelShift() {
@@ -810,19 +896,39 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun evaluateNightMode(forceBrightness: Boolean = false) {
         val prefs = container.prefsManager
+        if (prefs.lightSensorEnabled) {
+            lightHysteresis = NightModePolicy.evaluatePendingDarkHold(
+                current = lightHysteresis,
+                nowMs = System.currentTimeMillis()
+            )
+        }
         evaluateDeepSleep()
 
         isScheduledNightActive = if (prefs.scheduledNightEnabled) {
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            hour >= 23 || hour < 7
+            NightModePolicy.isInScheduledNight(hour)
         } else {
             false
         }
 
         val night = effectiveNightActive()
+        if (!night && lastNightActive) {
+            nightBrightnessOverride = null
+        }
+        if (night != lastNightActive) {
+            lastNightActive = night
+            binding.textMediaTitle.isSelected = DeskMediaListenerService.mediaState.value.isPlaying && !night
+        }
+
         val targetAlpha = if (night) prefs.nightAlpha else 1.0f
         if (abs(binding.bentoContainer.alpha - targetAlpha) > 0.01f) {
-            binding.bentoContainer.animate().alpha(targetAlpha).setDuration(500L).start()
+            binding.bentoContainer.animate().cancel()
+            binding.bentoContainer.animate()
+                .alpha(targetAlpha)
+                .setStartDelay(if (night) 80L else 0L)
+                .setDuration(if (night) 600L else 450L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .start()
         }
 
         // Night minimal layout: kill the secondary cards so only clock/date pixels stay lit.
@@ -833,7 +939,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val useSystemBrightness = prefs.systemBrightnessEnabled && !night && !deepSleepActive
         val targetBrightness: Float? = when {
             deepSleepActive -> DEEP_SLEEP_BRIGHTNESS
-            night -> prefs.nightBrightness
+            night -> nightBrightnessOverride ?: prefs.nightBrightness
             useSystemBrightness -> null
             else -> prefs.dayBrightness
         }
@@ -871,8 +977,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val target = if (hide) 0f else 1f
         for (card in listOf(binding.cardIndoor, binding.cardWeather, binding.cardMedia)) {
             if (abs(card.alpha - target) < 0.01f) continue
+            card.animate().cancel()
             if (animated) {
-                card.animate().alpha(target).setDuration(600L).start()
+                card.animate()
+                    .alpha(target)
+                    .setStartDelay(if (hide) 0L else 80L)
+                    .setDuration(if (hide) 450L else 500L)
+                    .setInterpolator(FAST_OUT_SLOW_IN)
+                    .start()
             } else {
                 card.alpha = target
             }
@@ -906,47 +1018,29 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
      * and a tap wakes the panel for [DEEP_SLEEP_WAKE_MS] before it goes dark again.
      */
     private fun evaluateDeepSleep() {
-        val sleepOverride = container.screenControl.value.sleepOverride
-        if (sleepOverride == false) {
-            setDeepSleepMask(false)
-            return
-        }
-        if (sleepOverride == true) {
-            if (System.currentTimeMillis() < deepSleepWakeUntilMs) {
-                setDeepSleepMask(false)
-            } else {
-                setDeepSleepMask(true)
-            }
-            return
-        }
         val prefs = container.prefsManager
-        if (!prefs.deepSleepEnabled) {
-            setDeepSleepMask(false)
-            return
-        }
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val start = prefs.deepSleepStartHour
-        val end = prefs.deepSleepEndHour
-        val inWindow = when {
-            start == end -> false
-            start < end -> hour in start until end
-            else -> hour >= start || hour < end
-        }
-        if (!inWindow || System.currentTimeMillis() < deepSleepWakeUntilMs) {
-            setDeepSleepMask(false)
-            return
-        }
-        setDeepSleepMask(true)
+        val active = NightModePolicy.shouldDeepSleep(
+            sleepOverride = container.screenControl.value.sleepOverride,
+            deepSleepEnabled = prefs.deepSleepEnabled,
+            hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            startHour = prefs.deepSleepStartHour,
+            endHour = prefs.deepSleepEndHour,
+            nowMs = System.currentTimeMillis(),
+            wakeUntilMs = deepSleepWakeUntilMs
+        )
+        setDeepSleepMask(active)
     }
 
     private fun applyScreenControl(ctrl: ScreenControlState) {
         val forceBrightness = ctrl.brightnessNonce != lastBrightnessNonce
         if (forceBrightness) {
             lastBrightnessNonce = ctrl.brightnessNonce
+            nightBrightnessOverride = null
         }
-        if (ctrl.sleepOverride == true) {
+        if (ctrl.sleepOverride == true && lastSleepOverride != true) {
             deepSleepWakeUntilMs = 0L
         }
+        lastSleepOverride = ctrl.sleepOverride
         evaluateNightMode(forceBrightness = forceBrightness)
 
         val banner = ctrl.banner
@@ -960,6 +1054,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun showHaBanner(banner: ScreenBanner) {
         bannerHideJob?.cancel()
+        binding.cardHaBanner.animate().cancel()
         if (banner.title.isNotBlank()) {
             binding.textHaBannerTitle.text = banner.title
             binding.textHaBannerTitle.visibility = View.VISIBLE
@@ -967,9 +1062,16 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             binding.textHaBannerTitle.visibility = View.GONE
         }
         binding.textHaBannerMessage.text = banner.message
+        val slidePx = 24f * resources.displayMetrics.density
         binding.cardHaBanner.alpha = 0f
+        binding.cardHaBanner.translationY = -slidePx
         binding.cardHaBanner.visibility = View.VISIBLE
-        binding.cardHaBanner.animate().alpha(1f).setDuration(220L).start()
+        binding.cardHaBanner.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(280L)
+            .setInterpolator(FAST_OUT_SLOW_IN)
+            .start()
 
         val remainingMs = (banner.expiresAtMs - System.currentTimeMillis()).coerceAtLeast(500L)
         bannerHideJob = lifecycleScope.launch {
@@ -982,12 +1084,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun hideHaBanner() {
         bannerHideJob?.cancel()
         if (binding.cardHaBanner.visibility != View.VISIBLE) return
+        val slidePx = 16f * resources.displayMetrics.density
+        binding.cardHaBanner.animate().cancel()
         binding.cardHaBanner.animate()
             .alpha(0f)
+            .translationY(-slidePx)
             .setDuration(200L)
+            .setInterpolator(FAST_OUT_SLOW_IN)
             .withEndAction {
                 binding.cardHaBanner.visibility = View.GONE
                 binding.cardHaBanner.alpha = 1f
+                binding.cardHaBanner.translationY = 0f
             }
             .start()
     }
@@ -995,15 +1102,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun setDeepSleepMask(active: Boolean) {
         if (deepSleepActive == active) return
         deepSleepActive = active
+        binding.viewSleepMask.animate().cancel()
         if (active) {
             setDitherEnabled(false)
             binding.viewSleepMask.alpha = 0f
             binding.viewSleepMask.visibility = View.VISIBLE
-            binding.viewSleepMask.animate().alpha(1f).setDuration(1200L).start()
+            binding.viewSleepMask.animate()
+                .alpha(1f)
+                .setDuration(1200L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .start()
         } else {
-            binding.viewSleepMask.animate().alpha(0f).setDuration(600L).withEndAction {
-                if (!deepSleepActive) binding.viewSleepMask.visibility = View.GONE
-            }.start()
+            binding.viewSleepMask.animate()
+                .alpha(0f)
+                .setDuration(600L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
+                .withEndAction {
+                    if (!deepSleepActive) binding.viewSleepMask.visibility = View.GONE
+                }
+                .start()
             setDitherEnabled(container.prefsManager.pixelDitherEnabled)
         }
     }
@@ -1020,7 +1137,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun isNightActive(): Boolean {
         val prefs = container.prefsManager
-        return (prefs.lightSensorEnabled && isLightNightActive) ||
+        return (prefs.lightSensorEnabled && lightHysteresis.isLightNightActive) ||
             (prefs.scheduledNightEnabled && isScheduledNightActive)
     }
 
@@ -1044,10 +1161,24 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun showHud(text: String) {
         brightnessHudHideJob?.cancel()
+        binding.textBrightnessHud.animate().cancel()
         binding.textBrightnessHud.text = text
         if (binding.textBrightnessHud.visibility != View.VISIBLE) {
-            binding.textBrightnessHud.alpha = 1f
+            binding.textBrightnessHud.alpha = 0f
+            binding.textBrightnessHud.scaleX = 0.94f
+            binding.textBrightnessHud.scaleY = 0.94f
             binding.textBrightnessHud.visibility = View.VISIBLE
+            binding.textBrightnessHud.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(120L)
+                .setInterpolator(DECELERATE)
+                .start()
+        } else {
+            binding.textBrightnessHud.alpha = 1f
+            binding.textBrightnessHud.scaleX = 1f
+            binding.textBrightnessHud.scaleY = 1f
         }
     }
 
@@ -1055,12 +1186,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         brightnessHudHideJob?.cancel()
         brightnessHudHideJob = lifecycleScope.launch {
             delay(BRIGHTNESS_HUD_TIMEOUT_MS)
+            binding.textBrightnessHud.animate().cancel()
             binding.textBrightnessHud.animate()
                 .alpha(0f)
-                .setDuration(250L)
+                .scaleX(0.96f)
+                .scaleY(0.96f)
+                .setDuration(220L)
+                .setInterpolator(FAST_OUT_SLOW_IN)
                 .withEndAction {
                     binding.textBrightnessHud.visibility = View.GONE
                     binding.textBrightnessHud.alpha = 1f
+                    binding.textBrightnessHud.scaleX = 1f
+                    binding.textBrightnessHud.scaleY = 1f
                 }
                 .start()
         }
@@ -1178,10 +1315,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val DEEP_SLEEP_WAKE_MS = 20_000L
         private const val WEATHER_REFRESH_MS = 30L * 60L * 1000L
         private const val WEATHER_RETRY_MS = 5L * 60L * 1000L
-        private const val LIGHT_DARK_HOLD_MS = 5_000L
-        private const val LIGHT_HYSTERESIS_LUX = 10f
         private const val BRIGHTNESS_HUD_TIMEOUT_MS = 1_500L
         private const val BATTERY_WARN_TENTHS = 380
+        private const val ALBUM_ART_CROSSFADE_MS = 250
+        private val FAST_OUT_SLOW_IN = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+        private val DECELERATE = DecelerateInterpolator()
+        private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
         private val PIXEL_SHIFT_GRID_DP = listOf(
             0f to 0f,
