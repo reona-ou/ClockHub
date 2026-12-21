@@ -45,6 +45,7 @@
     <string name="label_system_brightness">使用系统亮度</string>
     <string name="desc_system_brightness">清除应用亮度覆盖，交给系统亮度控制；开启后左侧滑动不再调节亮度</string>
     <string name="hud_system_brightness_locked">系统亮度模式 · 设置中关闭后可滑动</string>
+    <string name="hud_unbound_settings_hint">未绑定温湿度计 · 长按屏幕进入设置</string>
     <string name="label_light_threshold">暗光触发阈值</string>
     <string name="label_night_brightness">夜间窗口亮度</string>
     <string name="label_night_alpha">夜间内容透明度</string>

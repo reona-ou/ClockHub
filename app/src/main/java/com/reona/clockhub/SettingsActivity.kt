@@ -29,6 +29,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.reona.clockhub.ble.BluetoothAudioProfiles
 import com.reona.clockhub.ble.BleAdvertiser
 import com.reona.clockhub.databinding.ActivitySettingsBinding
+import com.reona.clockhub.ui.GoogleSansHelper
 import com.reona.clockhub.databinding.ItemBleDeviceBinding
 import com.reona.clockhub.ha.ControlServer
 import com.reona.clockhub.ha.HaClient
@@ -94,6 +95,10 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        GoogleSansHelper.applyToHierarchy(
+            binding.root,
+            skipViewIds = setOf(R.id.textHaEndpoint)
+        )
 
         container = AppContainer.get(this)
 

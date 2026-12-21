@@ -10,7 +10,7 @@ ClockHub 是一款面向闲置 OLED Android 手机的**桌面信息中控屏**�
 
 | 维度 | 规格 / 约定 |
 | :--- | :--- |
-| **包名与版本** | `com.reona.clockhub` · `versionCode = 3` · `versionName = "1.0.2"` |
+| **包名与版本** | `com.reona.clockhub` · `versionCode = 4` · `versionName = "1.0.3"` |
 | **语言与 UI** | Kotlin + 原生 XML + ViewBinding + Material 3（Dark），纯视图无 Compose |
 | **异步与状态** | Kotlin Coroutines + `StateFlow` |
 | **SDK 与编译** | `minSdk = 26`（Android 8.0）、`targetSdk = 34`、`compileSdk = 34`、JDK 17、Gradle Kotlin DSL |

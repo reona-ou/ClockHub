@@ -27,8 +27,9 @@
             android:padding="16dp"
             android:weightSum="100">
 
-        <!-- Left main column (58%): Clock + Indoor Sensor -->
+        <!-- Left main column (58% default; 56% without indoor sensor): Clock + Indoor Sensor -->
         <LinearLayout
+            android:id="@+id/leftColumn"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_marginEnd="14dp"
@@ -37,6 +38,7 @@
 
             <!-- Clock Zone (weight 1.45) -->
             <LinearLayout
+                android:id="@+id/clockZone"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1.45"
@@ -66,6 +68,7 @@
                     tools:text="22:55" />
 
                 <LinearLayout
+                    android:id="@+id/dateRow"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
@@ -217,8 +220,9 @@
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
 
-        <!-- Right secondary column (42%): Outdoor Weather + Media Control -->
+        <!-- Right secondary column (42% default; 44% without indoor sensor): Outdoor Weather + Media Control -->
         <LinearLayout
+            android:id="@+id/rightColumn"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="42"
@@ -440,43 +444,58 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <LinearLayout
+                    <FrameLayout
                         android:id="@+id/mediaShortcutGroup"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:padding="20dp"
+                        android:padding="16dp"
                         android:visibility="gone">
 
-                        <ImageView
-                            android:id="@+id/imageMediaShortcutIcon"
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
-                            android:contentDescription="@string/media_shortcut_icon_desc"
-                            android:scaleType="fitCenter" />
+                        <LinearLayout
+                            android:id="@+id/mediaShortcutSingleGroup"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:padding="4dp">
 
-                        <TextView
-                            android:id="@+id/textMediaShortcutLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:ellipsize="end"
-                            android:fontFamily="sans-serif-medium"
-                            android:singleLine="true"
-                            android:textColor="@color/text_primary"
-                            android:textSize="17sp"
-                            tools:text="YouTube Music" />
+                            <ImageView
+                                android:id="@+id/imageMediaShortcutIcon"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:contentDescription="@string/media_shortcut_icon_desc"
+                                android:scaleType="fitCenter" />
 
-                        <TextView
-                            android:id="@+id/textMediaShortcutHint"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="@string/media_shortcut_hint"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
-                    </LinearLayout>
+                            <TextView
+                                android:id="@+id/textMediaShortcutLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="12dp"
+                                android:ellipsize="end"
+                                android:fontFamily="sans-serif-medium"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textSize="17sp"
+                                tools:text="YouTube Music" />
+
+                            <TextView
+                                android:id="@+id/textMediaShortcutHint"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="@string/media_shortcut_hint"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/mediaShortcutGrid"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:visibility="gone" />
+                    </FrameLayout>
                 </FrameLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

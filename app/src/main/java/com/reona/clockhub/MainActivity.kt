@@ -17,19 +17,28 @@ import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -40,6 +49,9 @@ import com.reona.clockhub.model.ScreenBanner
 import com.reona.clockhub.model.ScreenControlState
 import com.reona.clockhub.model.SensorState
 import com.reona.clockhub.model.WeatherState
+import com.reona.clockhub.ui.DashboardLayoutPolicy
+import com.reona.clockhub.ui.GoogleSansHelper
+import com.reona.clockhub.ui.MusicShortcutPolicy
 import com.reona.clockhub.ui.NightModePolicy
 import com.reona.clockhub.ui.PixelDitherEffect
 import com.reona.clockhub.ui.WeatherIconMapper
@@ -94,10 +106,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var lastBrightnessNonce: Long = 0L
     private var refreshRateLockJob: Job? = null
     private var lastHolidayDate: LocalDate? = null
-    private var cachedMusicShortcut: MusicShortcut? = null
+    private var cachedMusicShortcuts: List<MusicShortcut> = emptyList()
     private var musicShortcutResolved: Boolean = false
     private var lastRenderedSensorKey: SensorRenderKey? = null
     private var lastRenderedAlbumArt: Bitmap? = null
+    private var lastAppliedLayoutMode: DashboardLayoutPolicy.Mode? = null
+    private var lastWeatherState: WeatherState? = null
+    private var unboundHintShown: Boolean = false
 
     private data class SensorRenderKey(
         val boundMac: String?,
@@ -110,6 +125,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     )
 
     private data class MusicShortcut(
+        val packageName: String,
         val label: CharSequence,
         val icon: Drawable?,
         val launchIntent: Intent
@@ -146,6 +162,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        GoogleSansHelper.applyToHierarchy(binding.root, mediumViewIds = MEDIUM_FONT_VIEW_IDS)
 
         container = AppContainer.get(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -172,6 +189,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         musicShortcutResolved = false
         DeskMediaListenerService.refresh(this)
         renderMediaState(DeskMediaListenerService.mediaState.value)
+        applyDashboardLayout()
+
+        if (boundMac.isNullOrBlank() && !unboundHintShown) {
+            unboundHintShown = true
+            showHud(getString(R.string.hud_unbound_settings_hint))
+            scheduleBrightnessHudHide(UNBOUND_HINT_HUD_TIMEOUT_MS)
+        }
 
         prefs.getCachedWeather()?.let { renderWeatherState(it) }
 
@@ -470,8 +494,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 DeskMediaListenerService.mediaState.value.isActive
             if (active) {
                 DeskMediaListenerService.openActiveMediaApp(this)
-            } else {
-                openMusicShortcut()
+            } else if (cachedMusicShortcuts.size == 1) {
+                openMusicShortcut(cachedMusicShortcuts.first())
             }
         }
         binding.btnMediaPrev.setOnClickListener { btn ->
@@ -693,9 +717,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             binding.textSensorHint.visibility = View.VISIBLE
             binding.textSensorMeta.text = ""
             tintStatusDot(binding.viewSensorStatusDot, R.color.status_offline)
+            applyDashboardLayout()
             return
         }
 
+        applyDashboardLayout()
         binding.textIndoorLabel.text = label
         binding.indoorReadingsGroup.visibility = View.VISIBLE
         binding.textSensorHint.visibility = View.GONE
@@ -738,6 +764,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun renderWeatherState(state: WeatherState) {
+        lastWeatherState = state
         if (!state.hasData()) {
             showWeatherUnconfigured()
             return
@@ -760,17 +787,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         } ?: "--°C"
         binding.textWeatherDesc.text = WeatherIconMapper.description(state.weatherCode)
 
-        val parts = mutableListOf<String>()
-        if (state.tempMinC != null && state.tempMaxC != null) {
-            parts += String.format(Locale.US, "%.0f°C / %.0f°C", state.tempMinC, state.tempMaxC)
-        }
-        state.apparentTemperatureC?.let {
-            parts += String.format(Locale.US, "体感 %.1f°C", it)
-        }
-        state.humidityPercent?.let {
-            parts += "湿度 $it%"
-        }
-        binding.textWeatherDetails.text = parts.joinToString("  ·  ")
+        val multiline = lastAppliedLayoutMode == DashboardLayoutPolicy.Mode.NO_SENSOR_NO_MEDIA
+        binding.textWeatherDetails.text = DashboardLayoutPolicy.formatWeatherDetails(
+            tempMinC = state.tempMinC,
+            tempMaxC = state.tempMaxC,
+            apparentTempC = state.apparentTemperatureC,
+            humidityPercent = state.humidityPercent,
+            multiline = multiline
+        )
 
         if (state.updatedAtMs > 0L) {
             val timeStr = Instant.ofEpochMilli(state.updatedAtMs)
@@ -799,24 +823,37 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         if (!permitted || !state.isActive) {
             lastRenderedAlbumArt = null
             binding.textMediaTitle.isSelected = false
-            val shortcut = resolveMusicShortcut()
-            if (shortcut == null) {
+            val shortcuts = resolveMusicShortcuts()
+            if (shortcuts.isEmpty()) {
                 binding.cardMedia.visibility = View.GONE
+                applyDashboardLayout()
                 return
             }
             binding.cardMedia.visibility = View.VISIBLE
+            binding.cardMedia.isClickable = shortcuts.size == 1
             binding.imageMediaArt.setImageDrawable(null)
             binding.imageMediaArt.visibility = View.GONE
             binding.viewMediaArtScrim.visibility = View.GONE
             binding.mediaActiveGroup.visibility = View.GONE
             binding.mediaShortcutGroup.visibility = View.VISIBLE
-            binding.imageMediaShortcutIcon.setImageDrawable(shortcut.icon)
-            binding.textMediaShortcutLabel.text = shortcut.label
+            if (shortcuts.size == 1) {
+                val single = shortcuts.first()
+                binding.mediaShortcutSingleGroup.visibility = View.VISIBLE
+                binding.mediaShortcutGrid.visibility = View.GONE
+                binding.imageMediaShortcutIcon.setImageDrawable(single.icon)
+                binding.textMediaShortcutLabel.text = single.label
+            } else {
+                binding.mediaShortcutSingleGroup.visibility = View.GONE
+                binding.mediaShortcutGrid.visibility = View.VISIBLE
+                renderMusicShortcutGrid(shortcuts)
+            }
+            applyDashboardLayout()
             syncNightMinimalAlpha(animated = false)
             return
         }
 
         binding.cardMedia.visibility = View.VISIBLE
+        binding.cardMedia.isClickable = true
         binding.mediaShortcutGroup.visibility = View.GONE
         binding.mediaActiveGroup.visibility = View.VISIBLE
         updateAlbumArtWithCrossfade(state.albumArt)
@@ -826,6 +863,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         binding.btnMediaPlayPause.setIconResource(
             if (state.isPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play
         )
+        applyDashboardLayout()
         // A card that just became visible must respect an active night minimal layout
         syncNightMinimalAlpha(animated = false)
     }
@@ -976,6 +1014,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val hide = night && container.prefsManager.nightMinimalEnabled
         val target = if (hide) 0f else 1f
         for (card in listOf(binding.cardIndoor, binding.cardWeather, binding.cardMedia)) {
+            if (card.visibility != View.VISIBLE) continue
             if (abs(card.alpha - target) < 0.01f) continue
             card.animate().cancel()
             if (animated) {
@@ -1182,10 +1221,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    private fun scheduleBrightnessHudHide() {
+    private fun scheduleBrightnessHudHide(timeoutMs: Long = BRIGHTNESS_HUD_TIMEOUT_MS) {
         brightnessHudHideJob?.cancel()
         brightnessHudHideJob = lifecycleScope.launch {
-            delay(BRIGHTNESS_HUD_TIMEOUT_MS)
+            delay(timeoutMs)
             binding.textBrightnessHud.animate().cancel()
             binding.textBrightnessHud.animate()
                 .alpha(0f)
@@ -1268,33 +1307,224 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         )
     }
 
-    /** Resolves the installed music app (via CATEGORY_APP_MUSIC) for the idle media card shortcut. */
-    private fun resolveMusicShortcut(): MusicShortcut? {
-        if (musicShortcutResolved) return cachedMusicShortcut
-        musicShortcutResolved = true
-        val pm = packageManager
-        val queryIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
-        val candidates = pm.queryIntentActivities(queryIntent, 0)
-        val match = candidates.firstOrNull { it.activityInfo?.packageName != packageName }
-            ?: return null
-        val activityInfo = match.activityInfo ?: return null
-        val launchIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_APP_MUSIC)
-            component = ComponentName(activityInfo.packageName, activityInfo.name)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        cachedMusicShortcut = MusicShortcut(
-            label = match.loadLabel(pm),
-            icon = match.loadIcon(pm),
-            launchIntent = launchIntent
+    /**
+     * Dynamically adapts column weights, clock auto-size, and card typography when no
+     * thermometer is bound, maximizing readability for clock, date, weather, and media.
+     */
+    private fun applyDashboardLayout() {
+        val hasBoundSensor = !container.prefsManager.boundMac.isNullOrBlank()
+        val hasMediaCard = binding.cardMedia.isVisible
+        val mode = DashboardLayoutPolicy.resolve(
+            hasBoundSensor = hasBoundSensor,
+            hasMediaCard = hasMediaCard
         )
-        return cachedMusicShortcut
+        if (mode == lastAppliedLayoutMode) return
+        lastAppliedLayoutMode = mode
+
+        val spec = DashboardLayoutPolicy.specFor(mode)
+        val density = resources.displayMetrics.density
+
+        binding.cardIndoor.visibility = if (spec.showIndoorCard) View.VISIBLE else View.GONE
+        if (spec.showIndoorCard) {
+            syncNightMinimalAlpha(animated = false)
+        }
+
+        setLinearWeight(binding.leftColumn, spec.leftColumnWeight)
+        setLinearWeight(binding.rightColumn, spec.rightColumnWeight)
+        setLinearWeight(binding.cardWeather, spec.weatherCardWeight)
+        if (spec.mediaCardWeight > 0f) {
+            setLinearWeight(binding.cardMedia, spec.mediaCardWeight)
+        }
+
+        TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+            binding.textClock,
+            spec.clockMinSp,
+            spec.clockMaxSp,
+            2,
+            TypedValue.COMPLEX_UNIT_SP
+        )
+        binding.textClock.gravity = if (spec.clockCenteredVertically) {
+            Gravity.CENTER_VERTICAL or Gravity.START
+        } else {
+            Gravity.BOTTOM or Gravity.START
+        }
+
+        binding.textDate.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.dateSp)
+        binding.textHoliday.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.holidaySp)
+        binding.textPhoneBattery.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.batterySp)
+        (binding.dateRow.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            lp.topMargin = (spec.dateRowTopMarginDp * density).roundToInt()
+            binding.dateRow.layoutParams = lp
+        }
+
+        val weatherIconPx = (spec.weatherIconDp * density).roundToInt()
+        binding.imageWeatherIcon.layoutParams = binding.imageWeatherIcon.layoutParams.apply {
+            width = weatherIconPx
+            height = weatherIconPx
+        }
+        binding.textWeatherTemp.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherTempSp)
+        binding.textWeatherDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherDescSp)
+        binding.textWeatherLocation.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherLocationSp)
+        binding.textWeatherDetails.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherDetailsSp)
+        binding.textWeatherDetails.maxLines = if (spec.weatherDetailsMultiline) 3 else 2
+        binding.textMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.mediaTitleSp)
+        binding.textMediaArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.mediaArtistSp)
+
+        lastWeatherState?.takeIf { it.hasData() }?.let { state ->
+            binding.textWeatherDetails.text = DashboardLayoutPolicy.formatWeatherDetails(
+                tempMinC = state.tempMinC,
+                tempMaxC = state.tempMaxC,
+                apparentTempC = state.apparentTemperatureC,
+                humidityPercent = state.humidityPercent,
+                multiline = spec.weatherDetailsMultiline
+            )
+        }
+
+        binding.bentoContainer.requestLayout()
     }
 
-    private fun openMusicShortcut() {
-        val intent = resolveMusicShortcut()?.launchIntent ?: return
+    private fun setLinearWeight(view: View, weight: Float) {
+        val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (lp.weight != weight) {
+            lp.weight = weight
+            view.layoutParams = lp
+        }
+    }
+
+    /**
+     * Resolves installed music apps for idle shortcuts: prioritizes YouTube Music, Apple Music,
+     * QQ Music, and NetEase Cloud Music, falling back to generic CATEGORY_APP_MUSIC apps.
+     */
+    private fun resolveMusicShortcuts(): List<MusicShortcut> {
+        if (musicShortcutResolved) return cachedMusicShortcuts
+        musicShortcutResolved = true
+        val pm = packageManager
+
+        val preferredIntents = LinkedHashMap<String, Intent>()
+        for (pkg in MusicShortcutPolicy.PREFERRED_PACKAGES) {
+            val launch = pm.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launch != null) {
+                preferredIntents[pkg] = launch
+            }
+        }
+
+        val categoryQuery = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
+        val categoryMatches = pm.queryIntentActivities(categoryQuery, 0)
+        val categoryByPkg = LinkedHashMap<String, Intent>()
+        for (info in categoryMatches) {
+            val act = info.activityInfo ?: continue
+            if (act.packageName == packageName || act.packageName in categoryByPkg) continue
+            categoryByPkg[act.packageName] = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_APP_MUSIC)
+                component = ComponentName(act.packageName, act.name)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        val selectedPackages = MusicShortcutPolicy.selectPackages(
+            installedPreferred = preferredIntents.keys,
+            fallbackCategoryPackages = categoryByPkg.keys,
+            selfPackage = packageName
+        )
+
+        cachedMusicShortcuts = selectedPackages.mapNotNull { pkg ->
+            val launchIntent = preferredIntents[pkg] ?: categoryByPkg[pkg] ?: return@mapNotNull null
+            val appInfo = try {
+                pm.getApplicationInfo(pkg, 0)
+            } catch (_: Exception) {
+                null
+            } ?: return@mapNotNull null
+            MusicShortcut(
+                packageName = pkg,
+                label = pm.getApplicationLabel(appInfo),
+                icon = pm.getApplicationIcon(appInfo),
+                launchIntent = launchIntent
+            )
+        }
+        return cachedMusicShortcuts
+    }
+
+    private fun renderMusicShortcutGrid(shortcuts: List<MusicShortcut>) {
+        val containerView = binding.mediaShortcutGrid
+        containerView.removeAllViews()
+        val density = resources.displayMetrics.density
+        val isTwoByTwo = shortcuts.size >= 4
+        val rows = if (isTwoByTwo) shortcuts.chunked(2) else listOf(shortcuts)
+        val iconSizePx = ((if (isTwoByTwo) 38f else if (shortcuts.size == 3) 42f else 46f) * density).roundToInt()
+        val labelSp = if (isTwoByTwo || shortcuts.size == 3) 12.5f else 14f
+        val tilePadPx = (6f * density).roundToInt()
+        val labelTopPx = ((if (isTwoByTwo) 5f else 8f) * density).roundToInt()
+
+        val rippleAttr = TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, rippleAttr, true)
+        val primaryColor = ContextCompat.getColor(this, R.color.text_primary)
+        val labelTypeface = GoogleSansHelper.medium(this)
+
+        for (rowItems in rows) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            }
+            for (shortcut in rowItems) {
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    isFocusable = true
+                    setPadding(tilePadPx, tilePadPx, tilePadPx, tilePadPx)
+                    if (rippleAttr.resourceId != 0) {
+                        setBackgroundResource(rippleAttr.resourceId)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        1f
+                    )
+                    setOnClickListener { v ->
+                        animateMediaButtonTap(v)
+                        openMusicShortcut(shortcut)
+                    }
+                }
+                val iconView = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(iconSizePx, iconSizePx)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    contentDescription = shortcut.label
+                    setImageDrawable(shortcut.icon)
+                }
+                val labelView = TextView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = labelTopPx
+                    }
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(primaryColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp)
+                    typeface = labelTypeface
+                    includeFontPadding = false
+                    text = shortcut.label
+                }
+                tile.addView(iconView)
+                tile.addView(labelView)
+                row.addView(tile)
+            }
+            containerView.addView(row)
+        }
+    }
+
+    private fun openMusicShortcut(shortcut: MusicShortcut) {
         try {
-            startActivity(intent)
+            startActivity(shortcut.launchIntent)
         } catch (_: Exception) {
         }
     }
@@ -1316,11 +1546,20 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val WEATHER_REFRESH_MS = 30L * 60L * 1000L
         private const val WEATHER_RETRY_MS = 5L * 60L * 1000L
         private const val BRIGHTNESS_HUD_TIMEOUT_MS = 1_500L
+        private const val UNBOUND_HINT_HUD_TIMEOUT_MS = 4_000L
         private const val BATTERY_WARN_TENTHS = 380
         private const val ALBUM_ART_CROSSFADE_MS = 250
         private val FAST_OUT_SLOW_IN = PathInterpolator(0.4f, 0f, 0.2f, 1f)
         private val DECELERATE = DecelerateInterpolator()
         private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+        private val MEDIUM_FONT_VIEW_IDS = setOf(
+            R.id.textClock,
+            R.id.textIndoorTemp,
+            R.id.textIndoorHumidity,
+            R.id.textWeatherTemp,
+            R.id.textMediaShortcutLabel
+        )
 
         private val PIXEL_SHIFT_GRID_DP = listOf(
             0f to 0f,
