@@ -22,6 +22,7 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.TEXT,
+    Platform.MEDIA_PLAYER,
 ]
 
 BLE_MODE_LOW_POWER = "low_power"

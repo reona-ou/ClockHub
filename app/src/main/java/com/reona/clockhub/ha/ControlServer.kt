@@ -60,12 +60,28 @@ class ControlServer(
     private val screen: ScreenBridge? = null
 ) {
 
+    data class MediaSource(
+        val id: String,
+        val name: String
+    )
+
+    data class MediaArtwork(
+        val bytes: ByteArray,
+        val contentType: String = "image/jpeg",
+        val hash: String
+    )
+
     data class MediaSnapshot(
         val available: Boolean,
         val playing: Boolean,
         val title: String,
         val artist: String,
-        val app: String?
+        val app: String?,
+        val durationMs: Long = 0L,
+        val positionMs: Long = 0L,
+        val positionUpdatedAtMs: Long = 0L,
+        val artworkHash: String? = null,
+        val sources: List<MediaSource> = emptyList()
     )
 
     /** Media-stream volume in platform steps; [max] is the device's index ceiling. */
@@ -81,8 +97,14 @@ class ControlServer(
 
     interface MediaBridge {
         fun playPause()
+        fun play() = playPause()
+        fun pause() = playPause()
+        fun stop() = pause()
         fun next()
         fun previous()
+        fun seekTo(positionMs: Long) {}
+        fun selectSource(source: String, autoPlay: Boolean = true): Boolean = false
+        fun artwork(): MediaArtwork? = null
         fun snapshot(): MediaSnapshot
         fun notificationAccessEnabled(): Boolean
     }
@@ -356,7 +378,7 @@ class ControlServer(
 
             (method == "POST" || method == "GET") && path.startsWith(MEDIA_PREFIX) -> {
                 val action = path.removePrefix(MEDIA_PREFIX)
-                handleMediaAction(output, action)
+                handleMediaAction(output, method, action, query, body)
             }
 
             (method == "POST" || method == "GET") && path == VOLUME_PATH ->
@@ -400,8 +422,43 @@ class ControlServer(
         }
     }
 
-    private fun handleMediaAction(output: OutputStream, action: String) {
+    private fun handleMediaAction(
+        output: OutputStream,
+        method: String,
+        action: String,
+        query: Map<String, String>,
+        body: String
+    ) {
+        if (action == "artwork") {
+            if (method != "GET") {
+                respond(output, 404, JSONObject().put("ok", false).put("error", "not_found"))
+                return
+            }
+            val art = media.artwork()
+            if (art == null) {
+                respond(output, 404, JSONObject().put("ok", false).put("error", "no_artwork"))
+            } else {
+                respondBytes(output, 200, art.contentType, art.bytes, art.hash)
+            }
+            return
+        }
+
         val label = when (action) {
+            "play" -> {
+                media.play()
+                "play"
+            }
+
+            "pause" -> {
+                media.pause()
+                "pause"
+            }
+
+            "stop" -> {
+                media.stop()
+                "stop"
+            }
+
             "playpause", "play_pause", "toggle" -> {
                 media.playPause()
                 "play_pause"
@@ -415,6 +472,53 @@ class ControlServer(
             "previous", "prev" -> {
                 media.previous()
                 "previous"
+            }
+
+            "seek" -> {
+                val json = parseOptionalJson(body)
+                val rawPos = query["position_ms"]?.trim()
+                    ?: query["position"]?.trim()
+                    ?: json?.optString("position_ms", "")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: json?.optString("position", "")?.trim()?.takeIf { it.isNotEmpty() }
+                val posMs = rawPos?.toDoubleOrNull()?.toLong()
+                if (posMs == null || posMs < 0L) {
+                    respond(
+                        output,
+                        400,
+                        JSONObject().put("ok", false).put("error", "invalid_position")
+                    )
+                    return
+                }
+                media.seekTo(posMs)
+                "seek"
+            }
+
+            "source" -> {
+                val json = parseOptionalJson(body)
+                val target = query["source"]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: query["app"]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: json?.optString("source", "")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: json?.optString("app", "")?.trim()?.takeIf { it.isNotEmpty() }
+                if (target == null) {
+                    respond(
+                        output,
+                        400,
+                        JSONObject().put("ok", false).put("error", "missing_source")
+                    )
+                    return
+                }
+                val autoPlay = parseQueryBool(query["auto_play"])
+                    ?: if (json != null && json.has("auto_play")) json.optBoolean("auto_play", true) else true
+                val ok = media.selectSource(target, autoPlay)
+                if (!ok) {
+                    respond(
+                        output,
+                        404,
+                        JSONObject().put("ok", false).put("error", "source_not_found")
+                    )
+                    return
+                }
+                "source"
             }
 
             else -> {
@@ -436,6 +540,12 @@ class ControlServer(
                 .put("action", label)
                 .put("media", mediaPayload())
         )
+    }
+
+    private fun parseOptionalJson(body: String): JSONObject? {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching { JSONObject(trimmed) }.getOrNull()
     }
 
     /**
@@ -1186,12 +1296,21 @@ class ControlServer(
 
     private fun mediaPayload(): JSONObject {
         val snapshot = media.snapshot()
+        val sources = JSONArray()
+        for (src in snapshot.sources) {
+            sources.put(JSONObject().put("id", src.id).put("name", src.name))
+        }
         return JSONObject()
             .put("available", snapshot.available)
             .put("playing", snapshot.playing)
             .put("title", snapshot.title)
             .put("artist", snapshot.artist)
             .put("app", snapshot.app ?: JSONObject.NULL)
+            .put("duration_ms", snapshot.durationMs)
+            .put("position_ms", snapshot.positionMs)
+            .put("position_updated_at_ms", snapshot.positionUpdatedAtMs)
+            .put("artwork_hash", snapshot.artworkHash ?: JSONObject.NULL)
+            .put("sources", sources)
     }
 
     private fun tokenMatches(candidate: String?): Boolean {
@@ -1249,6 +1368,31 @@ class ControlServer(
             append("HTTP/1.1 $code ${statusText(code)}\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("Content-Length: ${payload.size}\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        try {
+            output.write(header.toByteArray(Charsets.US_ASCII))
+            output.write(payload)
+            output.flush()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun respondBytes(
+        output: OutputStream,
+        code: Int,
+        contentType: String,
+        payload: ByteArray,
+        etag: String? = null
+    ) {
+        val header = buildString {
+            append("HTTP/1.1 $code ${statusText(code)}\r\n")
+            append("Content-Type: $contentType\r\n")
+            append("Content-Length: ${payload.size}\r\n")
+            if (!etag.isNullOrBlank()) {
+                append("ETag: \"$etag\"\r\n")
+            }
             append("Cache-Control: no-store\r\n")
             append("Connection: close\r\n\r\n")
         }

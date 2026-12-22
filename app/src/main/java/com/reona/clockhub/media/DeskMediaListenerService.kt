@@ -5,26 +5,32 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.view.KeyEvent
 import com.reona.clockhub.model.MediaState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.math.max
 
 /**
@@ -35,6 +41,7 @@ class DeskMediaListenerService : NotificationListenerService() {
 
     private var mediaSessionManager: MediaSessionManager? = null
     private var observedController: MediaController? = null
+    private val registeredControllers = mutableMapOf<MediaSession.Token, MediaController>()
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -95,22 +102,35 @@ class DeskMediaListenerService : NotificationListenerService() {
     }
 
     private fun updateFromControllers(controllers: List<MediaController>) {
-        val selected = selectPreferredController(controllers)
-        if (selected?.sessionToken != observedController?.sessionToken) {
-            clearObservedController()
-            if (selected != null) {
-                selected.registerCallback(controllerCallback)
-                observedController = selected
+        // Observe every active session so a transition from NONE/STOPPED/ERROR -> PLAYING
+        // is caught even when the active sessions list itself doesn't change.
+        val activeTokens = HashSet<MediaSession.Token>(controllers.size)
+        for (controller in controllers) {
+            val token = controller.sessionToken
+            activeTokens.add(token)
+            if (!registeredControllers.containsKey(token)) {
+                runCatching { controller.registerCallback(controllerCallback) }
+                registeredControllers[token] = controller
             }
         }
-        applySelectedController(applicationContext, selected)
+        val iterator = registeredControllers.entries.iterator()
+        while (iterator.hasNext()) {
+            val (token, controller) = iterator.next()
+            if (token !in activeTokens) {
+                runCatching { controller.unregisterCallback(controllerCallback) }
+                iterator.remove()
+            }
+        }
+
+        observedController = selectPreferredController(controllers)
+        applySelectedController(applicationContext, observedController)
     }
 
     private fun clearObservedController() {
-        try {
-            observedController?.unregisterCallback(controllerCallback)
-        } catch (_: Exception) {
+        for (controller in registeredControllers.values) {
+            runCatching { controller.unregisterCallback(controllerCallback) }
         }
+        registeredControllers.clear()
         observedController = null
     }
 
@@ -126,7 +146,10 @@ class DeskMediaListenerService : NotificationListenerService() {
         private val artScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private var lastArtKey: String? = null
         private var cachedAlbumArt: Bitmap? = null
+        private var cachedArtworkJpegKey: String? = null
+        private var cachedArtworkJpegBytes: ByteArray? = null
         private var artLoadJob: Job? = null
+        private var sourceAutoPlayJob: Job? = null
 
         @Volatile
         private var instance: DeskMediaListenerService? = null
@@ -173,12 +196,15 @@ class DeskMediaListenerService : NotificationListenerService() {
                     artLoadJob = null
                     lastArtKey = null
                     cachedAlbumArt = null
+                    cachedArtworkJpegKey = null
+                    cachedArtworkJpegBytes = null
                 }
                 _mediaState.value = MediaState(isActive = false)
                 return
             }
 
-            val playback = selected.playbackState?.state
+            val pbState = selected.playbackState
+            val playback = pbState?.state
             val isPlaying = playback == PlaybackState.STATE_PLAYING ||
                 playback == PlaybackState.STATE_BUFFERING
             val meta = selected.metadata
@@ -192,6 +218,20 @@ class DeskMediaListenerService : NotificationListenerService() {
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
                 ?.takeIf { it.isNotBlank() }
                 ?: ""
+            val durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)
+                ?.takeIf { it > 0L } ?: 0L
+            val positionMs = pbState?.position?.takeIf { it >= 0L } ?: 0L
+            val positionUpdatedAtMs = if (pbState != null && pbState.position >= 0L) {
+                val lastElapsed = pbState.lastPositionUpdateTime
+                if (lastElapsed > 0L) {
+                    val ageMs = (SystemClock.elapsedRealtime() - lastElapsed).coerceAtLeast(0L)
+                    (System.currentTimeMillis() - ageMs).coerceAtLeast(0L)
+                } else {
+                    System.currentTimeMillis()
+                }
+            } else {
+                0L
+            }
 
             val inlineBitmap = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                 ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
@@ -211,7 +251,9 @@ class DeskMediaListenerService : NotificationListenerService() {
                 append('|')
                 append(artist)
                 append('|')
-                append(inlineBitmap?.generationId ?: 0)
+                append(durationMs)
+                append('|')
+                append(inlineBitmap?.let { "${it.width}x${it.height}" }.orEmpty())
                 append('|')
                 append(artUriString.orEmpty())
             }
@@ -221,6 +263,8 @@ class DeskMediaListenerService : NotificationListenerService() {
                     cachedAlbumArt
                 } else {
                     lastArtKey = artKey
+                    cachedArtworkJpegKey = null
+                    cachedArtworkJpegBytes = null
                     artLoadJob?.cancel()
                     artLoadJob = null
                     if (inlineBitmap != null) {
@@ -238,13 +282,18 @@ class DeskMediaListenerService : NotificationListenerService() {
                                     val shouldEmit = synchronized(artLock) {
                                         if (lastArtKey == artKey) {
                                             cachedAlbumArt = scaled
+                                            cachedArtworkJpegKey = null
+                                            cachedArtworkJpegBytes = null
                                             true
                                         } else {
                                             false
                                         }
                                     }
                                     if (shouldEmit) {
-                                        _mediaState.value = _mediaState.value.copy(albumArt = scaled)
+                                        _mediaState.value = _mediaState.value.copy(
+                                            albumArt = scaled,
+                                            artworkHash = computeArtworkHash(artKey)
+                                        )
                                     }
                                 }
                             }
@@ -259,13 +308,18 @@ class DeskMediaListenerService : NotificationListenerService() {
                                     val shouldEmit = synchronized(artLock) {
                                         if (lastArtKey == artKey) {
                                             cachedAlbumArt = loaded
+                                            cachedArtworkJpegKey = null
+                                            cachedArtworkJpegBytes = null
                                             true
                                         } else {
                                             false
                                         }
                                     }
                                     if (shouldEmit) {
-                                        _mediaState.value = _mediaState.value.copy(albumArt = loaded)
+                                        _mediaState.value = _mediaState.value.copy(
+                                            albumArt = loaded,
+                                            artworkHash = computeArtworkHash(artKey)
+                                        )
                                     }
                                 }
                             }
@@ -281,8 +335,42 @@ class DeskMediaListenerService : NotificationListenerService() {
                 title = title,
                 artist = artist,
                 packageName = selected.packageName,
-                albumArt = currentArt
+                albumArt = currentArt,
+                durationMs = durationMs,
+                positionMs = positionMs,
+                positionUpdatedAtMs = positionUpdatedAtMs,
+                artworkHash = if (currentArt != null) computeArtworkHash(artKey) else null
             )
+        }
+
+        private fun computeArtworkHash(artKey: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(artKey.toByteArray(Charsets.UTF_8))
+            return digest.take(8).joinToString("") { "%02x".format(it) }
+        }
+
+        fun getArtworkJpeg(quality: Int = 85): Pair<ByteArray, String>? {
+            val (bitmap, key) = synchronized(artLock) {
+                val bmp = cachedAlbumArt ?: return null
+                val artKey = lastArtKey ?: return null
+                val cached = cachedArtworkJpegBytes
+                if (cachedArtworkJpegKey == artKey && cached != null) {
+                    return cached to computeArtworkHash(artKey)
+                }
+                bmp to artKey
+            }
+            val out = ByteArrayOutputStream()
+            val ok = runCatching {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 100), out)
+            }.getOrDefault(false)
+            if (!ok) return null
+            val bytes = out.toByteArray()
+            synchronized(artLock) {
+                if (lastArtKey == key) {
+                    cachedArtworkJpegKey = key
+                    cachedArtworkJpegBytes = bytes
+                }
+            }
+            return bytes to computeArtworkHash(key)
         }
 
         private suspend fun loadBitmapFromUri(appContext: Context, uriString: String): Bitmap? =
@@ -388,8 +476,39 @@ class DeskMediaListenerService : NotificationListenerService() {
             }
         }
 
-        fun togglePlayPause(context: Context) {
+        fun play(context: Context) {
+            val controller = getActiveController(context)
+            if (controller != null) {
+                controller.transportControls.play()
+            } else {
+                dispatchMediaKey(context.applicationContext, KeyEvent.KEYCODE_MEDIA_PLAY)
+            }
+        }
+
+        fun pause(context: Context) {
+            getActiveController(context)?.transportControls?.pause()
+        }
+
+        fun stop(context: Context) {
             val controller = getActiveController(context) ?: return
+            val actions = controller.playbackState?.actions ?: 0L
+            if ((actions and PlaybackState.ACTION_STOP) != 0L) {
+                controller.transportControls.stop()
+            } else {
+                controller.transportControls.pause()
+            }
+        }
+
+        fun seekTo(context: Context, positionMs: Long) {
+            getActiveController(context)?.transportControls?.seekTo(positionMs.coerceAtLeast(0L))
+        }
+
+        fun togglePlayPause(context: Context) {
+            val controller = getActiveController(context)
+            if (controller == null) {
+                dispatchMediaKey(context.applicationContext, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                return
+            }
             val state = controller.playbackState?.state
             if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
                 controller.transportControls.pause()
@@ -404,6 +523,58 @@ class DeskMediaListenerService : NotificationListenerService() {
 
         fun skipToPrevious(context: Context) {
             getActiveController(context)?.transportControls?.skipToPrevious()
+        }
+
+        fun selectAndPlayApp(context: Context, packageName: String, autoPlay: Boolean = true): Boolean {
+            val appContext = context.applicationContext
+            val controllers = getAllActiveControllers(appContext)
+            val existing = controllers.firstOrNull { it.packageName == packageName }
+            if (existing != null) {
+                for (other in controllers) {
+                    if (other.packageName != packageName) {
+                        val st = other.playbackState?.state
+                        if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                            runCatching { other.transportControls.pause() }
+                        }
+                    }
+                }
+                if (autoPlay) {
+                    runCatching { existing.transportControls.play() }
+                }
+                return true
+            }
+
+            val launchIntent = appContext.packageManager.getLaunchIntentForPackage(packageName)
+                ?: return false
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            for (other in controllers) {
+                val st = other.playbackState?.state
+                if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                    runCatching { other.transportControls.pause() }
+                }
+            }
+            val started = runCatching { appContext.startActivity(launchIntent) }.isSuccess
+            if (!started) return false
+
+            if (autoPlay) {
+                sourceAutoPlayJob?.cancel()
+                sourceAutoPlayJob = artScope.launch {
+                    for (waitMs in listOf(900L, 1200L)) {
+                        delay(waitMs)
+                        val target = getAllActiveControllers(appContext)
+                            .firstOrNull { it.packageName == packageName }
+                        if (target != null) {
+                            val st = target.playbackState?.state
+                            if (st != PlaybackState.STATE_PLAYING && st != PlaybackState.STATE_BUFFERING) {
+                                runCatching { target.transportControls.play() }
+                            }
+                            return@launch
+                        }
+                    }
+                    dispatchMediaKey(appContext, KeyEvent.KEYCODE_MEDIA_PLAY)
+                }
+            }
+            return true
         }
 
         fun openActiveMediaApp(context: Context): Boolean {
@@ -427,19 +598,34 @@ class DeskMediaListenerService : NotificationListenerService() {
             }
         }
 
-        private fun getActiveController(context: Context): MediaController? {
-            instance?.observedController?.let { return it }
-            if (!isNotificationListenerEnabled(context)) return null
+        private fun dispatchMediaKey(context: Context, keyCode: Int) {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val now = SystemClock.uptimeMillis()
+            runCatching {
+                audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+                audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+            }
+        }
+
+        private fun getAllActiveControllers(context: Context): List<MediaController> {
+            if (!isNotificationListenerEnabled(context)) return emptyList()
             val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
-                ?: return null
+                ?: return emptyList()
             val component = ComponentName(context, DeskMediaListenerService::class.java)
             return try {
-                val list = manager.getActiveSessions(component)
-                list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-                    ?: list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PAUSED }
+                manager.getActiveSessions(component).orEmpty()
             } catch (_: SecurityException) {
-                null
+                emptyList()
             }
+        }
+
+        private fun getActiveController(context: Context): MediaController? {
+            instance?.observedController?.let { return it }
+            val list = getAllActiveControllers(context)
+            return list.firstOrNull {
+                val st = it.playbackState?.state
+                st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+            } ?: list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PAUSED }
         }
     }
 }

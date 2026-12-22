@@ -27,8 +27,18 @@ class ControlServerTest {
     private lateinit var server: ControlServer
     private var port = 0
     private var playPauseCalls = 0
+    private var playCalls = 0
+    private var pauseCalls = 0
+    private var stopCalls = 0
     private var nextCalls = 0
     private var previousCalls = 0
+    private var lastSeekMs = -1L
+    private var lastSelectedSource: Pair<String, Boolean>? = null
+    private var fakeArtwork: ControlServer.MediaArtwork? = ControlServer.MediaArtwork(
+        bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()),
+        contentType = "image/jpeg",
+        hash = "deadbeef01234567"
+    )
     private var volumeIndex = 4
     private val volumeMax = 15
     private var advertiseCalls = 0
@@ -68,6 +78,18 @@ class ControlServerTest {
                 playPauseCalls++
             }
 
+            override fun play() {
+                playCalls++
+            }
+
+            override fun pause() {
+                pauseCalls++
+            }
+
+            override fun stop() {
+                stopCalls++
+            }
+
             override fun next() {
                 nextCalls++
             }
@@ -76,12 +98,32 @@ class ControlServerTest {
                 previousCalls++
             }
 
+            override fun seekTo(positionMs: Long) {
+                lastSeekMs = positionMs
+            }
+
+            override fun selectSource(source: String, autoPlay: Boolean): Boolean {
+                if (source == "unknown.app") return false
+                lastSelectedSource = source to autoPlay
+                return true
+            }
+
+            override fun artwork(): ControlServer.MediaArtwork? = fakeArtwork
+
             override fun snapshot() = ControlServer.MediaSnapshot(
                 available = true,
                 playing = true,
                 title = "Don't say \"lazy\"",
                 artist = "平沢唯",
-                app = "com.spotify.music"
+                app = "com.spotify.music",
+                durationMs = 240_000L,
+                positionMs = 45_000L,
+                positionUpdatedAtMs = 1_700_000_000_000L,
+                artworkHash = fakeArtwork?.hash,
+                sources = listOf(
+                    ControlServer.MediaSource("com.netease.cloudmusic", "网易云音乐"),
+                    ControlServer.MediaSource("com.tencent.qqmusic", "QQ音乐")
+                )
             )
 
             override fun notificationAccessEnabled() = true
@@ -692,6 +734,54 @@ class ControlServerTest {
         val emptyNotify = call("/api/clockhub/screen/notify", method = "POST", body = """{}""")
         assertEquals(400, emptyNotify.first)
         assertTrue(emptyNotify.second.contains("missing_message"))
+    }
+
+    @Test
+    fun mediaExtendedControlsArtworkSeekAndSourceWork() {
+        val (statusCode, statusBody) = call("/api/clockhub/status")
+        assertEquals(200, statusCode)
+        val mediaJson = JSONObject(statusBody).getJSONObject("media")
+        assertEquals(240_000L, mediaJson.getLong("duration_ms"))
+        assertEquals(45_000L, mediaJson.getLong("position_ms"))
+        assertEquals("deadbeef01234567", mediaJson.getString("artwork_hash"))
+        assertEquals(2, mediaJson.getJSONArray("sources").length())
+
+        assertEquals(200, call("/api/clockhub/media/play", method = "POST").first)
+        assertEquals(1, playCalls)
+        assertEquals(200, call("/api/clockhub/media/pause", method = "POST").first)
+        assertEquals(1, pauseCalls)
+        assertEquals(200, call("/api/clockhub/media/stop", method = "POST").first)
+        assertEquals(1, stopCalls)
+
+        assertEquals(200, call("/api/clockhub/media/seek?position_ms=91500", method = "POST").first)
+        assertEquals(91_500L, lastSeekMs)
+        assertEquals(400, call("/api/clockhub/media/seek?position_ms=-5", method = "POST").first)
+
+        val srcOk = call(
+            "/api/clockhub/media/source",
+            method = "POST",
+            body = """{"source":"com.netease.cloudmusic","auto_play":true}"""
+        )
+        assertEquals(200, srcOk.first)
+        assertEquals("com.netease.cloudmusic" to true, lastSelectedSource)
+        assertEquals(
+            404,
+            call("/api/clockhub/media/source", method = "POST", body = """{"source":"unknown.app"}""").first
+        )
+        assertEquals(400, call("/api/clockhub/media/source", method = "POST", body = """{}""").first)
+
+        val artConn = (URL("http://127.0.0.1:$port/api/clockhub/media/artwork").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("X-ClockHub-Token", "pair-token")
+        }
+        assertEquals(200, artConn.responseCode)
+        assertEquals("image/jpeg", artConn.contentType)
+        assertEquals("\"deadbeef01234567\"", artConn.getHeaderField("ETag"))
+        assertEquals(4, artConn.inputStream.readBytes().size)
+        artConn.disconnect()
+
+        fakeArtwork = null
+        assertEquals(404, call("/api/clockhub/media/artwork", method = "GET").first)
     }
 
     private fun call(

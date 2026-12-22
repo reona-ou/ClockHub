@@ -46,6 +46,28 @@ class ClockHubClient:
     async def async_ble_advertise(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", "/api/clockhub/ble/advertise", json_body=payload)
 
+    async def async_get_bytes(self, path: str) -> tuple[bytes, str] | None:
+        """Fetch raw binary content (e.g. album artwork); returns None on 404."""
+        url = f"{self.base_url}{path}"
+        timeout = aiohttp.ClientTimeout(total=6)
+        try:
+            async with self._session.get(
+                url,
+                headers=self._headers,
+                timeout=timeout,
+            ) as resp:
+                if resp.status == 404:
+                    return None
+                if resp.status == 401:
+                    raise ClockHubAuthError("Invalid ClockHub token")
+                if resp.status >= 400:
+                    raise ClockHubError(f"HTTP {resp.status}")
+                data = await resp.read()
+                content_type = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
+                return data, content_type
+        except aiohttp.ClientError as err:
+            raise ClockHubError(f"Connection failed: {err}") from err
+
     async def _request(
         self,
         method: str,

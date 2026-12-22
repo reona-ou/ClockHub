@@ -585,8 +585,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 launch {
                     while (isActive) {
                         renderSensorState(container.bleSensorManager.sensorState.value)
-                        if (!DeskMediaListenerService.isBound() &&
-                            DeskMediaListenerService.isNotificationListenerEnabled(this@MainActivity)
+                        if (DeskMediaListenerService.isNotificationListenerEnabled(this@MainActivity) &&
+                            (!DeskMediaListenerService.isBound() || !DeskMediaListenerService.mediaState.value.isActive)
                         ) {
                             DeskMediaListenerService.refresh(this@MainActivity)
                         }
