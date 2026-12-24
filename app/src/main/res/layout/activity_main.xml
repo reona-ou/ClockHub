@@ -112,9 +112,12 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="10dp"
+                        android:background="@drawable/bg_pill_surface"
                         android:fontFeatureSettings="tnum"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
                         android:textColor="@color/text_secondary"
-                        android:textSize="15sp"
+                        android:textSize="14sp"
                         tools:text="⚡ 100%" />
                 </LinearLayout>
             </LinearLayout>
@@ -126,11 +129,10 @@
                 android:layout_height="0dp"
                 android:layout_marginTop="10dp"
                 android:layout_weight="0.85"
-                app:cardBackgroundColor="@color/surface_card"
-                app:cardCornerRadius="24dp"
+                app:cardBackgroundColor="@color/surface_segment"
+                app:cardCornerRadius="28dp"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/outline_subtle"
-                app:strokeWidth="1dp">
+                app:strokeWidth="0dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -155,23 +157,34 @@
                             android:singleLine="true"
                             android:text="@string/indoor_title"
                             android:textColor="@color/text_secondary"
-                            android:textSize="14sp" />
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
-                        <View
-                            android:id="@+id/viewSensorStatusDot"
-                            android:layout_width="8dp"
-                            android:layout_height="8dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_status_dot" />
-
-                        <TextView
-                            android:id="@+id/textSensorMeta"
+                        <LinearLayout
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:fontFeatureSettings="tnum"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp"
-                            tools:text="87%" />
+                            android:background="@drawable/bg_pill_surface_high"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="3dp">
+
+                            <View
+                                android:id="@+id/viewSensorStatusDot"
+                                android:layout_width="8dp"
+                                android:layout_height="8dp"
+                                android:layout_marginEnd="6dp"
+                                android:background="@drawable/bg_status_dot" />
+
+                            <TextView
+                                android:id="@+id/textSensorMeta"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFeatureSettings="tnum"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp"
+                                tools:text="87%" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout
@@ -234,11 +247,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="0.72"
-                app:cardBackgroundColor="@color/surface_card"
-                app:cardCornerRadius="24dp"
+                app:cardBackgroundColor="@color/surface_segment"
+                app:cardCornerRadius="28dp"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/outline_subtle"
-                app:strokeWidth="1dp">
+                app:strokeWidth="0dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -246,7 +258,7 @@
                     android:gravity="center_vertical"
                     android:orientation="vertical"
                     android:paddingHorizontal="20dp"
-                    android:paddingVertical="12dp">
+                    android:paddingVertical="10dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -281,17 +293,24 @@
                         android:id="@+id/weatherDataGroup"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:layout_marginTop="4dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <ImageView
-                            android:id="@+id/imageWeatherIcon"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:contentDescription="@string/weather_title"
-                            android:src="@drawable/ic_weather_cloud"
-                            app:tint="@color/md_primary" />
+                        <FrameLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_icon_badge"
+                            android:padding="6dp">
+
+                            <ImageView
+                                android:id="@+id/imageWeatherIcon"
+                                android:layout_width="40dp"
+                                android:layout_height="40dp"
+                                android:contentDescription="@string/weather_title"
+                                android:src="@drawable/ic_weather_cloud"
+                                app:tint="@color/md_primary" />
+                        </FrameLayout>
 
                         <TextView
                             android:id="@+id/textWeatherTemp"
@@ -322,7 +341,7 @@
                         android:id="@+id/textWeatherDetails"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:layout_marginTop="4dp"
                         android:ellipsize="end"
                         android:fontFeatureSettings="tnum"
                         android:maxLines="2"
@@ -347,17 +366,16 @@
                 android:id="@+id/cardMedia"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:layout_weight="1.28"
                 android:clickable="true"
                 android:focusable="true"
                 android:foreground="?attr/selectableItemBackground"
                 android:visibility="gone"
-                app:cardBackgroundColor="@color/surface_card"
-                app:cardCornerRadius="24dp"
+                app:cardBackgroundColor="@color/surface_segment"
+                app:cardCornerRadius="28dp"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/outline_subtle"
-                app:strokeWidth="1dp"
+                app:strokeWidth="0dp"
                 tools:visibility="visible">
 
                 <FrameLayout
@@ -430,11 +448,16 @@
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnMediaPlayPause"
                                 style="@style/Widget.ClockHub.MediaIconButton"
-                                android:layout_marginHorizontal="18dp"
+                                android:layout_width="68dp"
+                                android:layout_height="52dp"
+                                android:layout_marginHorizontal="16dp"
                                 android:contentDescription="@string/media_play_pause_desc"
                                 app:backgroundTint="@color/md_primary"
+                                app:cornerRadius="18dp"
                                 app:icon="@drawable/ic_media_play"
-                                app:iconTint="@color/md_on_primary" />
+                                app:iconSize="26dp"
+                                app:iconTint="@color/md_on_primary"
+                                app:shapeAppearanceOverlay="@style/ShapeAppearance.ClockHub.PlayPause" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnMediaNext"
@@ -461,8 +484,8 @@
 
                             <ImageView
                                 android:id="@+id/imageMediaShortcutIcon"
-                                android:layout_width="48dp"
-                                android:layout_height="48dp"
+                                android:layout_width="56dp"
+                                android:layout_height="56dp"
                                 android:contentDescription="@string/media_shortcut_icon_desc"
                                 android:scaleType="fitCenter" />
 
@@ -482,10 +505,13 @@
                                 android:id="@+id/textMediaShortcutHint"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_pill_surface_high"
+                                android:paddingHorizontal="14dp"
+                                android:paddingVertical="4dp"
                                 android:text="@string/media_shortcut_hint"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="13sp" />
+                                android:textColor="@color/md_on_tonal_container"
+                                android:textSize="12sp" />
                         </LinearLayout>
 
                         <LinearLayout
@@ -535,11 +561,10 @@
         android:layout_marginTop="20dp"
         android:layout_marginHorizontal="32dp"
         android:visibility="gone"
-        app:cardBackgroundColor="@color/surface_card"
-        app:cardCornerRadius="20dp"
-        app:cardElevation="6dp"
-        app:strokeColor="@color/md_primary"
-        app:strokeWidth="1dp">
+        app:cardBackgroundColor="@color/surface_segment_high"
+        app:cardCornerRadius="24dp"
+        app:cardElevation="8dp"
+        app:strokeWidth="0dp">
 
         <LinearLayout
             android:layout_width="wrap_content"

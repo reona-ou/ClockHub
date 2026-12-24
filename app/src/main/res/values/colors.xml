@@ -4,6 +4,9 @@
     <color name="oled_black">#000000</color>
     <!-- Ultra-dark card surface and subtle hairline outline -->
     <color name="surface_card">#0A0C0E</color>
+    <color name="surface_segment">#0E1217</color>
+    <color name="surface_segment_high">#131921</color>
+    <color name="surface_code">#07090C</color>
     <color name="outline_subtle">#1E232A</color>
 
     <!-- Low-saturation Morandi blue-grey primary palette -->
