@@ -33,6 +33,12 @@ class HaClient private constructor(
         return request("POST", "/api/states/$entityId", payload.toString())
     }
 
+    /** `POST /api/template` — renders a Jinja2 template on HA and returns the raw text body. */
+    fun renderTemplate(template: String): Result {
+        val payload = JSONObject().put("template", template)
+        return request("POST", "/api/template", payload.toString())
+    }
+
     private fun request(method: String, path: String, body: String?): Result {
         var connection: HttpURLConnection? = null
         return try {

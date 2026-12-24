@@ -322,6 +322,26 @@ class PrefsManager(context: Context) {
         return token
     }
 
+    var nasMonitorEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NAS_MONITOR_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_NAS_MONITOR_ENABLED, value).apply()
+
+    var nasCustomName: String
+        get() = prefs.getString(KEY_NAS_CUSTOM_NAME, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_NAS_CUSTOM_NAME, value.trim()).apply()
+
+    var nasCpuUseEntity: String
+        get() = prefs.getString(KEY_NAS_CPU_USE_ENTITY, DEFAULT_NAS_CPU_USE_ENTITY).orEmpty()
+        set(value) = prefs.edit().putString(KEY_NAS_CPU_USE_ENTITY, value.trim()).apply()
+
+    var nasCpuTempEntity: String
+        get() = prefs.getString(KEY_NAS_CPU_TEMP_ENTITY, DEFAULT_NAS_CPU_TEMP_ENTITY).orEmpty()
+        set(value) = prefs.edit().putString(KEY_NAS_CPU_TEMP_ENTITY, value.trim()).apply()
+
+    var nasRamUseEntity: String
+        get() = prefs.getString(KEY_NAS_RAM_USE_ENTITY, DEFAULT_NAS_RAM_USE_ENTITY).orEmpty()
+        set(value) = prefs.edit().putString(KEY_NAS_RAM_USE_ENTITY, value.trim()).apply()
+
     companion object {
         private const val PREFS_NAME = "clockhub_prefs"
 
@@ -378,6 +398,16 @@ class PrefsManager(context: Context) {
         private const val KEY_HA_CONTROL_ENABLED = "ha_control_enabled"
         private const val KEY_HA_CONTROL_PORT = "ha_control_port"
         private const val KEY_HA_CONTROL_TOKEN = "ha_control_token"
+
+        private const val KEY_NAS_MONITOR_ENABLED = "nas_monitor_enabled"
+        private const val KEY_NAS_CUSTOM_NAME = "nas_custom_name"
+        private const val KEY_NAS_CPU_USE_ENTITY = "nas_cpu_use_entity"
+        private const val KEY_NAS_CPU_TEMP_ENTITY = "nas_cpu_temp_entity"
+        private const val KEY_NAS_RAM_USE_ENTITY = "nas_ram_use_entity"
+
+        const val DEFAULT_NAS_CPU_USE_ENTITY = "sensor.system_monitor_processor_use"
+        const val DEFAULT_NAS_CPU_TEMP_ENTITY = "sensor.system_monitor_processor_temperature"
+        const val DEFAULT_NAS_RAM_USE_ENTITY = "sensor.system_monitor_memory_use_percent"
 
         /** Kept in sync with `ControlServer.DEFAULT_PORT`; duplicated to keep util free of ha imports. */
         const val DEFAULT_HA_CONTROL_PORT = 8765

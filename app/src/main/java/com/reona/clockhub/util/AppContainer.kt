@@ -10,6 +10,7 @@ import com.reona.clockhub.ha.AndroidHaDeviceBridge
 import com.reona.clockhub.ha.AndroidMediaBridge
 import com.reona.clockhub.ha.ControlServer
 import com.reona.clockhub.ha.HaSyncManager
+import com.reona.clockhub.ha.NasStatusMonitor
 import com.reona.clockhub.ha.NsdBroadcaster
 import com.reona.clockhub.media.DeskMediaListenerService
 import com.reona.clockhub.model.ScreenBanner
@@ -158,6 +159,12 @@ class AppContainer private constructor(context: Context) {
         )
     )
 
+    /** Pulls NAS CPU usage, CPU temperature, and RAM usage from Home Assistant. */
+    val nasStatusMonitor = NasStatusMonitor(
+        prefs = prefsManager,
+        isDeepSleep = { _screenStatus.value.deepSleep }
+    )
+
     /** Starts generic BLE advertisements when HA triggers `ble/advertise`. */
     private val bleAdvertiseBridge = AndroidBleAdvertiseBridge(appContext)
 
@@ -189,6 +196,7 @@ class AppContainer private constructor(context: Context) {
      */
     fun applyHaConfiguration() {
         haSyncManager.restart()
+        nasStatusMonitor.restart()
         controlServer.apply(prefsManager.haControlEnabled, prefsManager.haControlPort)
         if (prefsManager.haControlEnabled) {
             nsdBroadcaster.start(prefsManager.haControlPort)

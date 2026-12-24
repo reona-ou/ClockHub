@@ -45,8 +45,12 @@ object DashboardLayoutPolicy {
         val mediaArtistSp: Float
     )
 
-    fun resolve(hasBoundSensor: Boolean, hasMediaCard: Boolean): Mode = when {
-        hasBoundSensor -> Mode.FULL
+    fun resolve(
+        hasBoundSensor: Boolean,
+        hasMediaCard: Boolean,
+        hasNasCard: Boolean = false
+    ): Mode = when {
+        hasBoundSensor || hasNasCard -> Mode.FULL
         hasMediaCard -> Mode.NO_SENSOR
         else -> Mode.NO_SENSOR_NO_MEDIA
     }
@@ -148,5 +152,38 @@ object DashboardLayoutPolicy {
             rangePart?.let { add(it) }
             addAll(secondaryParts)
         }.joinToString("  ·  ")
+    }
+
+    /**
+     * Dynamically calculates the largest temperature text size (in sp) that fits both the
+     * temperature and humidity readings on one line inside their measured container while keeping
+     * a fixed visual ratio between them (`humiditySp = tempSp * humidityRatio`).
+     */
+    fun computeIndoorTempSp(
+        availableWidthPx: Float,
+        availableHeightPx: Float,
+        tempWidthPerPx: Float,
+        humWidthPerPx: Float,
+        gapPx: Float,
+        scaledDensity: Float,
+        maxTempSp: Float = 48f,
+        minTempSp: Float = 18f,
+        humidityRatio: Float = 0.58f
+    ): Float {
+        if (availableWidthPx <= 0f || availableHeightPx <= 0f || scaledDensity <= 0f) {
+            return maxTempSp
+        }
+        val combinedFactor = tempWidthPerPx + humWidthPerPx * humidityRatio
+        if (combinedFactor <= 0f) return maxTempSp
+
+        val usableWidth = (availableWidthPx - gapPx).coerceAtLeast(1f)
+        val widthLimitPx = usableWidth / combinedFactor
+        val heightLimitPx = availableHeightPx * 0.85f
+        val maxPx = maxTempSp * scaledDensity
+        val minPx = minTempSp * scaledDensity
+
+        val rawSp = minOf(widthLimitPx, heightLimitPx, maxPx).coerceAtLeast(minPx) / scaledDensity
+        // Quantize to 0.5sp steps to avoid relayout churn from sub-pixel rounding.
+        return ((rawSp * 2f).toInt() / 2f).coerceIn(minTempSp, maxTempSp)
     }
 }

@@ -122,115 +122,302 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Indoor Environment Card (weight 0.85) -->
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/cardIndoor"
+            <!-- Bottom row (weight 0.85): Indoor Environment Card + optional NAS Status Card -->
+            <LinearLayout
+                android:id="@+id/bottomCardsRow"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_marginTop="10dp"
                 android:layout_weight="0.85"
-                app:cardBackgroundColor="@color/surface_segment"
-                app:cardCornerRadius="28dp"
-                app:cardElevation="0dp"
-                app:strokeWidth="0dp">
+                android:baselineAligned="false"
+                android:orientation="horizontal"
+                android:weightSum="100">
 
-                <LinearLayout
-                    android:layout_width="match_parent"
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardIndoor"
+                    android:layout_width="0dp"
                     android:layout_height="match_parent"
-                    android:gravity="center_vertical"
-                    android:orientation="vertical"
-                    android:paddingHorizontal="22dp"
-                    android:paddingVertical="16dp">
+                    android:layout_weight="62"
+                    app:cardBackgroundColor="@color/surface_segment"
+                    app:cardCornerRadius="28dp"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
 
                     <LinearLayout
+                        android:id="@+id/indoorCardContent"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="match_parent"
                         android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/textIndoorLabel"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:singleLine="true"
-                            android:text="@string/indoor_title"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+                        android:orientation="vertical"
+                        android:paddingHorizontal="20dp"
+                        android:paddingVertical="14dp">
 
                         <LinearLayout
-                            android:layout_width="wrap_content"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:background="@drawable/bg_pill_surface_high"
                             android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="10dp"
-                            android:paddingVertical="3dp">
-
-                            <View
-                                android:id="@+id/viewSensorStatusDot"
-                                android:layout_width="8dp"
-                                android:layout_height="8dp"
-                                android:layout_marginEnd="6dp"
-                                android:background="@drawable/bg_status_dot" />
+                            android:orientation="horizontal">
 
                             <TextView
-                                android:id="@+id/textSensorMeta"
+                                android:id="@+id/textIndoorLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:singleLine="true"
+                                android:text="@string/indoor_title"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:fontFeatureSettings="tnum"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12sp"
-                                tools:text="87%" />
+                                android:background="@drawable/bg_pill_surface_high"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="10dp"
+                                android:paddingVertical="3dp">
+
+                                <View
+                                    android:id="@+id/viewSensorStatusDot"
+                                    android:layout_width="8dp"
+                                    android:layout_height="8dp"
+                                    android:background="@drawable/bg_status_dot" />
+
+                                <TextView
+                                    android:id="@+id/textSensorMeta"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:fontFeatureSettings="tnum"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="12sp"
+                                    tools:text="87%" />
+                            </LinearLayout>
                         </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/indoorReadingsGroup"
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_marginTop="6dp"
+                            android:layout_weight="1"
+                            android:baselineAligned="true"
+                            android:gravity="start|center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/textIndoorTemp"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-medium"
+                                android:fontFeatureSettings="tnum"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:textColor="@color/text_primary"
+                                android:textSize="44sp"
+                                tools:text="23.4°C" />
+
+                            <TextView
+                                android:id="@+id/textIndoorHumidity"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="12dp"
+                                android:fontFamily="sans-serif-medium"
+                                android:fontFeatureSettings="tnum"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:textColor="@color/md_primary"
+                                android:textSize="26sp"
+                                tools:text="56.7%" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/textSensorHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/indoor_hint_unbound"
+                            android:textColor="@color/text_muted"
+                            android:textSize="14sp"
+                            android:visibility="gone" />
                     </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardNas"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="38"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="@color/surface_segment"
+                    app:cardCornerRadius="28dp"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp"
+                    tools:visibility="visible">
 
                     <LinearLayout
-                        android:id="@+id/indoorReadingsGroup"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:baselineAligned="true"
-                        android:gravity="bottom|start"
-                        android:orientation="horizontal">
+                        android:layout_height="match_parent"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/textNasLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:singleLine="true"
+                                android:text="@string/nas_title_default"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <View
+                                android:id="@+id/viewNasStatusDot"
+                                android:layout_width="8dp"
+                                android:layout_height="8dp"
+                                android:background="@drawable/bg_status_dot" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/nasMetricsGroup"
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_marginTop="4dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:id="@+id/rowNasCpu"
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:text="CPU"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="12sp" />
+
+                                <TextView
+                                    android:id="@+id/textNasCpuValue"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:autoSizeMaxTextSize="24sp"
+                                    android:autoSizeMinTextSize="11sp"
+                                    android:autoSizeStepGranularity="1sp"
+                                    android:autoSizeTextType="uniform"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:fontFeatureSettings="tnum"
+                                    android:gravity="end|center_vertical"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="19sp"
+                                    tools:text="2%" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/rowNasTemp"
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:text="温度"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="12sp" />
+
+                                <TextView
+                                    android:id="@+id/textNasTempValue"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:autoSizeMaxTextSize="24sp"
+                                    android:autoSizeMinTextSize="11sp"
+                                    android:autoSizeStepGranularity="1sp"
+                                    android:autoSizeTextType="uniform"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:fontFeatureSettings="tnum"
+                                    android:gravity="end|center_vertical"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="19sp"
+                                    tools:text="31°C" />
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:id="@+id/rowNasRam"
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:text="RAM"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="12sp" />
+
+                                <TextView
+                                    android:id="@+id/textNasRamValue"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:autoSizeMaxTextSize="24sp"
+                                    android:autoSizeMinTextSize="11sp"
+                                    android:autoSizeStepGranularity="1sp"
+                                    android:autoSizeTextType="uniform"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:fontFeatureSettings="tnum"
+                                    android:gravity="end|center_vertical"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="19sp"
+                                    tools:text="64%" />
+                            </LinearLayout>
+                        </LinearLayout>
 
                         <TextView
-                            android:id="@+id/textIndoorTemp"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:fontFamily="sans-serif-medium"
-                            android:fontFeatureSettings="tnum"
-                            android:includeFontPadding="false"
-                            android:textColor="@color/text_primary"
-                            android:textSize="48sp"
-                            tools:text="23.4°C" />
-
-                        <TextView
-                            android:id="@+id/textIndoorHumidity"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="16dp"
-                            android:fontFamily="sans-serif-medium"
-                            android:fontFeatureSettings="tnum"
-                            android:includeFontPadding="false"
-                            android:textColor="@color/md_primary"
-                            android:textSize="28sp"
-                            tools:text="56.7%" />
+                            android:id="@+id/textNasOffline"
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_weight="1"
+                            android:gravity="start|center_vertical"
+                            android:text="离线"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="15sp"
+                            android:visibility="gone" />
                     </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/textSensorHint"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="@string/indoor_hint_unbound"
-                        android:textColor="@color/text_muted"
-                        android:textSize="14sp"
-                        android:visibility="gone" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
+                </com.google.android.material.card.MaterialCardView>
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Right secondary column (42% default; 44% without indoor sensor): Outdoor Weather + Media Control -->
@@ -257,7 +444,7 @@
                     android:layout_height="match_parent"
                     android:gravity="center_vertical"
                     android:orientation="vertical"
-                    android:paddingHorizontal="20dp"
+                    android:paddingHorizontal="16dp"
                     android:paddingVertical="10dp">
 
                     <LinearLayout
@@ -342,9 +529,13 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
+                        android:autoSizeMaxTextSize="13sp"
+                        android:autoSizeMinTextSize="9sp"
+                        android:autoSizeStepGranularity="1sp"
+                        android:autoSizeTextType="uniform"
                         android:ellipsize="end"
                         android:fontFeatureSettings="tnum"
-                        android:maxLines="2"
+                        android:maxLines="1"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp"
                         tools:text="4°C / 12°C  ·  体感 7.1°C  ·  湿度 52%" />
@@ -433,6 +624,7 @@
                             tools:text="M83" />
 
                         <LinearLayout
+                            android:id="@+id/mediaButtonsRow"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="14dp"

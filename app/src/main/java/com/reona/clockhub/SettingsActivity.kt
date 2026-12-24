@@ -34,6 +34,7 @@ import com.reona.clockhub.databinding.ItemBleDeviceBinding
 import com.reona.clockhub.ha.ControlServer
 import com.reona.clockhub.ha.HaClient
 import com.reona.clockhub.ha.HaSyncManager
+import com.reona.clockhub.ha.NasStatusParser
 import com.reona.clockhub.media.DeskMediaListenerService
 import com.reona.clockhub.model.DiscoveredBleDevice
 import com.reona.clockhub.model.SensorState
@@ -60,6 +61,7 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
 
     /** Pins a connection-test result above the live sync status for a few seconds. */
     private var haTestResult: String? = null
+    private var nasTestResult: String? = null
 
     private val blePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -637,6 +639,11 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
         binding.switchHaEnabled.isChecked = prefs.haEnabled
         binding.etHaBaseUrl.setText(prefs.haBaseUrl.orEmpty())
         binding.switchHaControl.isChecked = prefs.haControlEnabled
+        binding.switchNasMonitor.isChecked = prefs.nasMonitorEnabled
+        binding.etNasCustomName.setText(prefs.nasCustomName)
+        binding.etNasCpuUse.setText(prefs.nasCpuUseEntity)
+        binding.etNasCpuTemp.setText(prefs.nasCpuTempEntity)
+        binding.etNasRamUse.setText(prefs.nasRamUseEntity)
         lifecycleScope.launch {
             val savedToken = withContext(Dispatchers.IO) { prefs.haToken.orEmpty() }
             if (binding.etHaToken.text.isNullOrEmpty() && savedToken.isNotEmpty()) {
@@ -650,6 +657,13 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
             refreshHaStatus()
         }
 
+        binding.switchNasMonitor.setOnCheckedChangeListener { _, checked ->
+            prefs.nasMonitorEnabled = checked
+            saveNasEntityInputs()
+            container.applyHaConfiguration()
+            refreshNasMonitorStatus()
+        }
+
         binding.switchHaControl.setOnCheckedChangeListener { _, checked ->
             prefs.haControlEnabled = checked
             container.applyHaConfiguration()
@@ -657,6 +671,7 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
         }
 
         binding.btnHaSaveTest.setOnClickListener { saveAndTestHaConnection() }
+        binding.btnNasSaveTest.setOnClickListener { saveAndTestNasMonitor() }
 
         binding.btnHaRegenToken.setOnClickListener {
             prefs.regenerateHaControlToken()
@@ -665,6 +680,7 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
         }
 
         refreshHaStatus()
+        refreshNasMonitorStatus()
         refreshHaControlSummary()
     }
 
@@ -745,6 +761,93 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
                 "连接失败：${result?.message ?: "地址或令牌不完整"}"
             }
             showHaTestResult(message)
+        }
+    }
+
+    private fun saveNasEntityInputs(): NasStatusParser.EntityConfig {
+        val prefs = container.prefsManager
+        val customName = binding.etNasCustomName.text?.toString()?.trim().orEmpty()
+        val cpuUse = binding.etNasCpuUse.text?.toString()?.trim().orEmpty()
+        val cpuTemp = binding.etNasCpuTemp.text?.toString()?.trim().orEmpty()
+        val ramUse = binding.etNasRamUse.text?.toString()?.trim().orEmpty()
+        prefs.nasCustomName = customName
+        prefs.nasCpuUseEntity = cpuUse
+        prefs.nasCpuTempEntity = cpuTemp
+        prefs.nasRamUseEntity = ramUse
+        return NasStatusParser.EntityConfig(cpuUse, cpuTemp, ramUse)
+    }
+
+    private fun saveAndTestNasMonitor() {
+        val config = saveNasEntityInputs()
+        val template = NasStatusParser.buildTemplate(config)
+        if (template == null) {
+            container.applyHaConfiguration()
+            showNasTestResult("请至少填写一个格式正确的实体 ID（如 sensor.xxx）")
+            return
+        }
+
+        val prefs = container.prefsManager
+        val url = HaClient.normalizeBaseUrl(binding.etHaBaseUrl.text?.toString()) ?: prefs.haBaseUrl
+        val inputToken = binding.etHaToken.text?.toString()?.trim().orEmpty()
+        binding.textNasMonitorStatus.text = "正在测试拉取 NAS 状态…"
+
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val token = inputToken.ifEmpty { prefs.haToken.orEmpty() }
+                if (url != null) {
+                    prefs.haBaseUrl = url
+                }
+                if (inputToken.isNotEmpty()) {
+                    prefs.haToken = inputToken
+                }
+                val client = HaClient.create(url, token) ?: return@withContext null
+                client.renderTemplate(template)
+            }
+            container.applyHaConfiguration()
+            val message = when {
+                result == null -> "请先在上方填写 HA 地址与长期访问令牌"
+                !result.ok -> "拉取失败：${result.message}"
+                else -> {
+                    val parsed = NasStatusParser.parseResponse(result.message, enabled = true)
+                    val compact = parsed?.formatCompact()
+                    if (compact != null) {
+                        val suffix = if (prefs.nasMonitorEnabled) "" else "（当前开关未开启）"
+                        "拉取成功 · $compact$suffix"
+                    } else {
+                        "已连通，但实体暂无有效数值（请检查实体 ID 是否存在）"
+                    }
+                }
+            }
+            showNasTestResult(message)
+        }
+    }
+
+    private fun showNasTestResult(message: String) {
+        nasTestResult = message
+        binding.textNasMonitorStatus.text = message
+        lifecycleScope.launch {
+            delay(HA_TEST_PIN_MS)
+            if (nasTestResult == message) {
+                nasTestResult = null
+                refreshNasMonitorStatus()
+            }
+        }
+    }
+
+    private fun refreshNasMonitorStatus() {
+        val pinned = nasTestResult
+        if (pinned != null) {
+            binding.textNasMonitorStatus.text = pinned
+            return
+        }
+        val prefs = container.prefsManager
+        val state = container.nasStatusMonitor.state.value
+        binding.textNasMonitorStatus.text = when {
+            !prefs.nasMonitorEnabled -> "未开启：主界面不显示 NAS 状态"
+            state.lastError != null -> "拉取异常：${state.lastError}"
+            state.hasAnyMetric() && state.updatedAtMs > 0L ->
+                "拉取正常 · ${state.formatCompact()}（${formatClock(state.updatedAtMs)}）"
+            else -> "已开启，等待首次拉取…"
         }
     }
 
@@ -832,6 +935,7 @@ class SettingsActivity : AppCompatActivity(), SensorEventListener {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { container.haSyncManager.status.collect { refreshHaStatus() } }
+                launch { container.nasStatusMonitor.state.collect { refreshNasMonitorStatus() } }
                 launch { container.controlServer.status.collect { refreshHaControlSummary() } }
             }
         }

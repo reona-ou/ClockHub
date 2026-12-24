@@ -71,6 +71,21 @@ class HaClientTest {
     }
 
     @Test
+    fun renderTemplatePostsToTemplateEndpoint() {
+        responseBody = """{"cpu":"12.5","temp":"44.0","ram":"61.2"}"""
+        val client = HaClient.create("http://127.0.0.1:$port", "secret-token")!!
+
+        val result = client.renderTemplate("""{"cpu":{{ states('sensor.cpu') | tojson }}}""")
+
+        assertTrue(result.ok)
+        assertEquals("Bearer secret-token", lastAuthorization)
+        assertEquals("/api/template", lastPath)
+        val payload = JSONObject(lastBody.orEmpty())
+        assertEquals("""{"cpu":{{ states('sensor.cpu') | tojson }}}""", payload.getString("template"))
+        assertEquals(responseBody, result.message)
+    }
+
+    @Test
     fun rejectedTokenMapsToFriendlyMessage() {
         responseCode = 401
         responseBody = """{"message":"Unauthorized"}"""

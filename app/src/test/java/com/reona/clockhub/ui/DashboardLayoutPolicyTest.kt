@@ -8,7 +8,7 @@ import org.junit.Test
 class DashboardLayoutPolicyTest {
 
     @Test
-    fun resolve_staysFullWheneverSensorIsBound() {
+    fun resolve_staysFullWheneverSensorOrNasIsVisible() {
         assertEquals(
             DashboardLayoutPolicy.Mode.FULL,
             DashboardLayoutPolicy.resolve(hasBoundSensor = true, hasMediaCard = true)
@@ -16,6 +16,14 @@ class DashboardLayoutPolicyTest {
         assertEquals(
             DashboardLayoutPolicy.Mode.FULL,
             DashboardLayoutPolicy.resolve(hasBoundSensor = true, hasMediaCard = false)
+        )
+        assertEquals(
+            DashboardLayoutPolicy.Mode.FULL,
+            DashboardLayoutPolicy.resolve(hasBoundSensor = false, hasMediaCard = true, hasNasCard = true)
+        )
+        assertEquals(
+            DashboardLayoutPolicy.Mode.FULL,
+            DashboardLayoutPolicy.resolve(hasBoundSensor = false, hasMediaCard = false, hasNasCard = true)
         )
     }
 
@@ -68,5 +76,50 @@ class DashboardLayoutPolicyTest {
             multiline = true
         )
         assertEquals("4°C / 12°C\n体感 7.1°C  ·  湿度 52%", multi)
+    }
+
+    @Test
+    fun computeIndoorTempSp_adaptsSmoothlyWithoutBreakpoints() {
+        val wide = DashboardLayoutPolicy.computeIndoorTempSp(
+            availableWidthPx = 700f,
+            availableHeightPx = 200f,
+            tempWidthPerPx = 3.2f,
+            humWidthPerPx = 2.6f,
+            gapPx = 28f,
+            scaledDensity = 2.75f,
+            maxTempSp = 46f
+        )
+        val medium = DashboardLayoutPolicy.computeIndoorTempSp(
+            availableWidthPx = 520f,
+            availableHeightPx = 200f,
+            tempWidthPerPx = 3.2f,
+            humWidthPerPx = 2.6f,
+            gapPx = 28f,
+            scaledDensity = 2.75f,
+            maxTempSp = 46f
+        )
+        val narrowLong = DashboardLayoutPolicy.computeIndoorTempSp(
+            availableWidthPx = 380f,
+            availableHeightPx = 150f,
+            tempWidthPerPx = 3.8f,
+            humWidthPerPx = 3.2f,
+            gapPx = 20f,
+            scaledDensity = 2.0f,
+            maxTempSp = 46f
+        )
+        val shortHeight = DashboardLayoutPolicy.computeIndoorTempSp(
+            availableWidthPx = 900f,
+            availableHeightPx = 90f,
+            tempWidthPerPx = 3.2f,
+            humWidthPerPx = 2.6f,
+            gapPx = 28f,
+            scaledDensity = 2.75f,
+            maxTempSp = 46f
+        )
+
+        assertEquals(46f, wide, 0.01f)
+        assertTrue(medium < wide && medium > 30f)
+        assertTrue(narrowLong < medium && narrowLong >= 18f)
+        assertTrue(shortHeight < 30f)
     }
 }

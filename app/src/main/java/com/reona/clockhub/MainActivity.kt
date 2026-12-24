@@ -45,6 +45,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.reona.clockhub.databinding.ActivityMainBinding
 import com.reona.clockhub.media.DeskMediaListenerService
 import com.reona.clockhub.model.MediaState
+import com.reona.clockhub.model.NasStatusState
 import com.reona.clockhub.model.ScreenBanner
 import com.reona.clockhub.model.ScreenControlState
 import com.reona.clockhub.model.SensorState
@@ -171,6 +172,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setupWindowFlags()
         setupMediaControls()
         setupGestures()
+        setupDynamicIndoorSizing()
         observeFlows()
         // Re-apply HA sync / control endpoint in case settings changed while the process lived on.
         container.applyHaConfiguration()
@@ -185,6 +187,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         container.bleSensorManager.updateBoundMacPreview(boundMac, prefs.boundDeviceName)
         container.bleSensorManager.startMonitoring(boundMac)
         renderSensorState(container.bleSensorManager.sensorState.value)
+        renderNasStatus(container.nasStatusMonitor.state.value)
 
         musicShortcutResolved = false
         DeskMediaListenerService.refresh(this)
@@ -581,10 +584,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     }
                 }
 
+                launch {
+                    container.nasStatusMonitor.state.collect { nas ->
+                        renderNasStatus(nas)
+                    }
+                }
+
                 // Offline watchdog, midnight holiday check, and scheduled night-mode check (every 10 seconds)
                 launch {
                     while (isActive) {
                         renderSensorState(container.bleSensorManager.sensorState.value)
+                        renderNasStatus(container.nasStatusMonitor.state.value)
                         if (DeskMediaListenerService.isNotificationListenerEnabled(this@MainActivity) &&
                             (!DeskMediaListenerService.isBound() || !DeskMediaListenerService.mediaState.value.isActive)
                         ) {
@@ -716,6 +726,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             binding.indoorReadingsGroup.visibility = View.GONE
             binding.textSensorHint.visibility = View.VISIBLE
             binding.textSensorMeta.text = ""
+            binding.textSensorMeta.visibility = View.GONE
             tintStatusDot(binding.viewSensorStatusDot, R.color.status_offline)
             applyDashboardLayout()
             return
@@ -736,7 +747,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 monitoring -> getString(R.string.indoor_waiting_packet)
                 else -> getString(R.string.indoor_scan_retrying)
             }
+            binding.textSensorMeta.visibility = View.VISIBLE
             tintStatusDot(binding.viewSensorStatusDot, R.color.status_offline)
+            fitIndoorReadingsText()
             return
         }
 
@@ -755,12 +768,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val batteryText = state.batteryPercent?.let { "$it%" }
             ?: state.voltageV?.let { String.format(Locale.US, "%.2fV", it) }
-        binding.textSensorMeta.text = when {
+        val metaText = when {
             !online && batteryText != null -> "$batteryText · ${getString(R.string.indoor_offline)}"
             !online -> getString(R.string.indoor_offline)
             batteryText != null -> batteryText
             else -> ""
         }
+        binding.textSensorMeta.text = metaText
+        binding.textSensorMeta.visibility = if (metaText.isEmpty()) View.GONE else View.VISIBLE
+        fitIndoorReadingsText()
     }
 
     private fun renderWeatherState(state: WeatherState) {
@@ -1013,20 +1029,263 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     ) {
         val hide = night && container.prefsManager.nightMinimalEnabled
         val target = if (hide) 0f else 1f
-        for (card in listOf(binding.cardIndoor, binding.cardWeather, binding.cardMedia)) {
-            if (card.visibility != View.VISIBLE) continue
-            if (abs(card.alpha - target) < 0.01f) continue
-            card.animate().cancel()
+        for (view in listOf(binding.cardIndoor, binding.cardNas, binding.cardWeather, binding.cardMedia)) {
+            if (view.visibility != View.VISIBLE) continue
+            if (abs(view.alpha - target) < 0.01f) continue
+            view.animate().cancel()
             if (animated) {
-                card.animate()
+                view.animate()
                     .alpha(target)
                     .setStartDelay(if (hide) 0L else 80L)
                     .setDuration(if (hide) 450L else 500L)
                     .setInterpolator(FAST_OUT_SLOW_IN)
                     .start()
             } else {
-                card.alpha = target
+                view.alpha = target
             }
+        }
+    }
+
+    private fun syncBottomCardsLayout() {
+        val showIndoor = !container.prefsManager.boundMac.isNullOrBlank()
+        val showNas = container.nasStatusMonitor.state.value.enabled
+        val density = resources.displayMetrics.density
+
+        binding.bottomCardsRow.visibility = if (showIndoor || showNas) View.VISIBLE else View.GONE
+        binding.cardIndoor.visibility = if (showIndoor) View.VISIBLE else View.GONE
+        binding.cardNas.visibility = if (showNas) View.VISIBLE else View.GONE
+
+        if (showIndoor && showNas) {
+            setLinearWeight(binding.cardIndoor, 62f)
+            setLinearWeight(binding.cardNas, 38f)
+            (binding.cardNas.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                val targetMargin = (12 * density).roundToInt()
+                if (lp.marginStart != targetMargin) {
+                    lp.marginStart = targetMargin
+                    binding.cardNas.layoutParams = lp
+                }
+            }
+            val padH = (16 * density).roundToInt()
+            val padV = (10 * density).roundToInt()
+            binding.indoorCardContent.setPadding(padH, padV, padH, padV)
+            (binding.textIndoorHumidity.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                val targetMargin = (10 * density).roundToInt()
+                if (lp.marginStart != targetMargin) {
+                    lp.marginStart = targetMargin
+                    binding.textIndoorHumidity.layoutParams = lp
+                }
+            }
+        } else {
+            if (showIndoor) {
+                setLinearWeight(binding.cardIndoor, 100f)
+                val padH = (20 * density).roundToInt()
+                val padV = (14 * density).roundToInt()
+                binding.indoorCardContent.setPadding(padH, padV, padH, padV)
+                (binding.textIndoorHumidity.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                    val targetMargin = (16 * density).roundToInt()
+                    if (lp.marginStart != targetMargin) {
+                        lp.marginStart = targetMargin
+                        binding.textIndoorHumidity.layoutParams = lp
+                    }
+                }
+            }
+            if (showNas) {
+                setLinearWeight(binding.cardNas, 100f)
+                (binding.cardNas.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                    if (lp.marginStart != 0) {
+                        lp.marginStart = 0
+                        binding.cardNas.layoutParams = lp
+                    }
+                }
+            }
+        }
+        fitIndoorReadingsText()
+    }
+
+    private fun setupDynamicIndoorSizing() {
+        binding.indoorReadingsGroup.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                binding.indoorReadingsGroup.post { fitIndoorReadingsText() }
+            }
+        }
+        binding.cardWeather.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                binding.cardWeather.post { fitWeatherCard() }
+            }
+        }
+        binding.cardMedia.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                binding.cardMedia.post { fitMediaCard() }
+            }
+        }
+    }
+
+    private fun fitWeatherCard() {
+        val hDp = binding.cardWeather.height / resources.displayMetrics.density
+        if (hDp <= 0f) return
+        val mode = lastAppliedLayoutMode ?: DashboardLayoutPolicy.Mode.FULL
+        val spec = DashboardLayoutPolicy.specFor(mode)
+        // Gently compact the weather icon and primary temp on short screens (e.g. 720p) while
+        // preserving full spec sizes on normal/tall displays.
+        val scale = (hDp / 132f).coerceIn(0.80f, 1.0f)
+        val density = resources.displayMetrics.density
+        val iconPx = (spec.weatherIconDp * scale * density).roundToInt()
+        val iconLp = binding.imageWeatherIcon.layoutParams
+        if (iconLp.width != iconPx || iconLp.height != iconPx) {
+            iconLp.width = iconPx
+            iconLp.height = iconPx
+            binding.imageWeatherIcon.layoutParams = iconLp
+        }
+        val targetTempSp = (spec.weatherTempSp * scale * 2f).toInt() / 2f
+        @Suppress("DEPRECATION")
+        val scaledDensity = resources.displayMetrics.scaledDensity.takeIf { it > 0f } ?: density
+        if (abs(binding.textWeatherTemp.textSize / scaledDensity - targetTempSp) >= 0.5f) {
+            binding.textWeatherTemp.setTextSize(TypedValue.COMPLEX_UNIT_SP, targetTempSp)
+        }
+    }
+
+    private fun fitMediaCard() {
+        val hDp = binding.cardMedia.height / resources.displayMetrics.density
+        if (hDp <= 0f) return
+        val density = resources.displayMetrics.density
+        val scale = (hDp / 210f).coerceIn(0.78f, 1.0f)
+        val btnTopMargin = (14f * scale * density).roundToInt()
+        (binding.mediaButtonsRow.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            if (lp.topMargin != btnTopMargin) {
+                lp.topMargin = btnTopMargin
+                binding.mediaButtonsRow.layoutParams = lp
+            }
+        }
+        val playH = (52f * scale * density).roundToInt()
+        val playW = (68f * scale * density).roundToInt()
+        val playLp = binding.btnMediaPlayPause.layoutParams
+        if (playLp.height != playH || playLp.width != playW) {
+            playLp.height = playH
+            playLp.width = playW
+            binding.btnMediaPlayPause.layoutParams = playLp
+        }
+        val sideSize = (48f * scale * density).roundToInt()
+        for (btn in listOf(binding.btnMediaPrev, binding.btnMediaNext)) {
+            val lp = btn.layoutParams
+            if (lp.height != sideSize || lp.width != sideSize) {
+                lp.height = sideSize
+                lp.width = sideSize
+                btn.layoutParams = lp
+            }
+        }
+        val mode = lastAppliedLayoutMode ?: DashboardLayoutPolicy.Mode.FULL
+        val spec = DashboardLayoutPolicy.specFor(mode)
+        val targetTitleSp = (spec.mediaTitleSp * scale.coerceAtLeast(0.86f) * 2f).toInt() / 2f
+        @Suppress("DEPRECATION")
+        val scaledDensity = resources.displayMetrics.scaledDensity.takeIf { it > 0f } ?: density
+        if (abs(binding.textMediaTitle.textSize / scaledDensity - targetTitleSp) >= 0.5f) {
+            binding.textMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, targetTitleSp)
+        }
+    }
+
+    private fun fitIndoorReadingsText() {
+        val group = binding.indoorReadingsGroup
+        val availW = group.width.toFloat()
+        val availH = group.height.toFloat()
+        if (availW <= 0f || availH <= 0f) return
+
+        val tempText = binding.textIndoorTemp.text?.toString().orEmpty()
+        val humText = binding.textIndoorHumidity.text?.toString().orEmpty()
+        // Use a stable width floor ("88.8°C" / "88.8%") so digits don't rescale on minor changes,
+        // while longer strings like "-12.3°C" or "100.0%" shrink automatically.
+        val tempSample = if (tempText.length > 6) tempText else "88.8°C"
+        val humSample = if (humText.length > 5) humText else "88.8%"
+
+        val refPx = 100f
+        val tempPaint = android.text.TextPaint(binding.textIndoorTemp.paint).apply { textSize = refPx }
+        val humPaint = android.text.TextPaint(binding.textIndoorHumidity.paint).apply { textSize = refPx }
+        val gapPx = ((binding.textIndoorHumidity.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0).toFloat()
+        val dualCard = binding.cardNas.visibility == View.VISIBLE
+        val maxTempSp = if (dualCard) 46f else 54f
+        val density = resources.displayMetrics.density
+
+        @Suppress("DEPRECATION")
+        val scaledDensity = resources.displayMetrics.scaledDensity.takeIf { it > 0f } ?: density
+        val targetTempSp = DashboardLayoutPolicy.computeIndoorTempSp(
+            availableWidthPx = availW * 0.96f,
+            availableHeightPx = availH,
+            tempWidthPerPx = tempPaint.measureText(tempSample) / refPx,
+            humWidthPerPx = humPaint.measureText(humSample) / refPx,
+            gapPx = gapPx,
+            scaledDensity = scaledDensity,
+            maxTempSp = maxTempSp
+        )
+        val targetHumSp = (targetTempSp * 0.58f * 2f).toInt() / 2f
+
+        val currentTempSp = binding.textIndoorTemp.textSize / scaledDensity
+        val currentHumSp = binding.textIndoorHumidity.textSize / scaledDensity
+        if (abs(currentTempSp - targetTempSp) >= 0.5f) {
+            binding.textIndoorTemp.setTextSize(TypedValue.COMPLEX_UNIT_SP, targetTempSp)
+        }
+        if (abs(currentHumSp - targetHumSp) >= 0.5f) {
+            binding.textIndoorHumidity.setTextSize(TypedValue.COMPLEX_UNIT_SP, targetHumSp)
+        }
+    }
+
+    private fun renderNasStatus(state: NasStatusState) {
+        val wasVisible = binding.cardNas.visibility == View.VISIBLE
+        syncBottomCardsLayout()
+        val isNowVisible = binding.cardNas.visibility == View.VISIBLE
+        if (wasVisible != isNowVisible) {
+            applyDashboardLayout()
+        }
+        if (!state.enabled) return
+        if (!wasVisible) {
+            syncNightMinimalAlpha(animated = false)
+        }
+        binding.textNasLabel.text = container.prefsManager.nasCustomName
+            .ifBlank { getString(R.string.nas_title_default) }
+
+        if (!state.hasAnyMetric()) {
+            binding.nasMetricsGroup.visibility = View.GONE
+            binding.textNasOffline.visibility = View.VISIBLE
+            binding.textNasOffline.text = if (state.lastError != null) "离线" else "拉取中…"
+            binding.textNasOffline.alpha = 0.7f
+            tintStatusDot(binding.viewNasStatusDot, R.color.status_offline)
+            return
+        }
+
+        val stale = state.isStale()
+        val tempWarn = !stale && state.cpuTempC != null && state.cpuTempC >= NasStatusState.WARN_TEMP_C
+        val ramWarn = !stale && state.ramPercent != null && state.ramPercent >= NasStatusState.WARN_RAM_PERCENT
+        val dotColor = when {
+            stale -> R.color.status_offline
+            tempWarn || ramWarn -> R.color.status_warn
+            else -> R.color.status_online
+        }
+
+        binding.nasMetricsGroup.visibility = View.VISIBLE
+        binding.nasMetricsGroup.alpha = if (stale) 0.45f else 1f
+        binding.textNasOffline.visibility = View.GONE
+        tintStatusDot(binding.viewNasStatusDot, dotColor)
+
+        val cpu = state.cpuPercent
+        binding.rowNasCpu.visibility = if (cpu != null) View.VISIBLE else View.GONE
+        if (cpu != null) {
+            binding.textNasCpuValue.text = String.format(java.util.Locale.US, "%.0f%%", cpu)
+        }
+
+        val temp = state.cpuTempC
+        binding.rowNasTemp.visibility = if (temp != null) View.VISIBLE else View.GONE
+        if (temp != null) {
+            binding.textNasTempValue.text = String.format(java.util.Locale.US, "%.0f°C", temp)
+            binding.textNasTempValue.setTextColor(
+                ContextCompat.getColor(this, if (tempWarn) R.color.status_warn else R.color.text_primary)
+            )
+        }
+
+        val ram = state.ramPercent
+        binding.rowNasRam.visibility = if (ram != null) View.VISIBLE else View.GONE
+        if (ram != null) {
+            binding.textNasRamValue.text = String.format(java.util.Locale.US, "%.0f%%", ram)
+            binding.textNasRamValue.setTextColor(
+                ContextCompat.getColor(this, if (ramWarn) R.color.status_warn else R.color.text_primary)
+            )
         }
     }
 
@@ -1313,10 +1572,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
      */
     private fun applyDashboardLayout() {
         val hasBoundSensor = !container.prefsManager.boundMac.isNullOrBlank()
+        val hasNasCard = container.nasStatusMonitor.state.value.enabled
         val hasMediaCard = binding.cardMedia.isVisible
         val mode = DashboardLayoutPolicy.resolve(
             hasBoundSensor = hasBoundSensor,
-            hasMediaCard = hasMediaCard
+            hasMediaCard = hasMediaCard,
+            hasNasCard = hasNasCard
         )
         if (mode == lastAppliedLayoutMode) return
         lastAppliedLayoutMode = mode
@@ -1324,8 +1585,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val spec = DashboardLayoutPolicy.specFor(mode)
         val density = resources.displayMetrics.density
 
-        binding.cardIndoor.visibility = if (spec.showIndoorCard) View.VISIBLE else View.GONE
-        if (spec.showIndoorCard) {
+        syncBottomCardsLayout()
+        if (spec.showIndoorCard || binding.cardNas.isVisible) {
             syncNightMinimalAlpha(animated = false)
         }
 
@@ -1365,10 +1626,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         binding.textWeatherTemp.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherTempSp)
         binding.textWeatherDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherDescSp)
         binding.textWeatherLocation.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherLocationSp)
-        binding.textWeatherDetails.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.weatherDetailsSp)
-        binding.textWeatherDetails.maxLines = if (spec.weatherDetailsMultiline) 3 else 2
+        binding.textWeatherDetails.maxLines = if (spec.weatherDetailsMultiline) 3 else 1
+        TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+            binding.textWeatherDetails,
+            9,
+            spec.weatherDetailsSp.roundToInt(),
+            1,
+            TypedValue.COMPLEX_UNIT_SP
+        )
         binding.textMediaTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.mediaTitleSp)
         binding.textMediaArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, spec.mediaArtistSp)
+        fitWeatherCard()
+        fitMediaCard()
 
         lastWeatherState?.takeIf { it.hasData() }?.let { state ->
             binding.textWeatherDetails.text = DashboardLayoutPolicy.formatWeatherDetails(
@@ -1557,6 +1826,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             R.id.textClock,
             R.id.textIndoorTemp,
             R.id.textIndoorHumidity,
+            R.id.textNasCpuValue,
+            R.id.textNasTempValue,
+            R.id.textNasRamValue,
             R.id.textWeatherTemp,
             R.id.textMediaShortcutLabel
         )

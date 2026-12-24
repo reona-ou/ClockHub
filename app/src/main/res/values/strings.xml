@@ -91,6 +91,14 @@
     <string name="btn_ha_regen_token">重新生成配对令牌</string>
     <string name="ha_entities_label">上报实体</string>
     <string name="ha_endpoint_label">HA 侧调用地址（长按可复制）</string>
+    <string name="label_nas_monitor">显示 NAS 运行状态（通过 HA 拉取）</string>
+    <string name="nas_title_default">NAS</string>
+    <string name="hint_nas_custom_name">自定义 NAS 名称（如 D588，留空显示 NAS）</string>
+    <string name="nas_monitor_hint">复用上方 HA 地址与长期访问令牌，每 15 秒通过单次模板请求读取 CPU 占用、CPU 温度与 RAM 占用；留空某一项实体即可隐藏该项。</string>
+    <string name="hint_nas_cpu_use">CPU 占用实体（如 sensor.system_monitor_processor_use）</string>
+    <string name="hint_nas_cpu_temp">CPU 温度实体（如 sensor.system_monitor_processor_temperature）</string>
+    <string name="hint_nas_ram_use">RAM 占用实体（如 sensor.system_monitor_memory_use_percent）</string>
+    <string name="btn_nas_save_test">保存并测试拉取</string>
 
     <string name="section_update_title">应用版本与更新</string>
     <string name="btn_check_update">检查更新</string>
