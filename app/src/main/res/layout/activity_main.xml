@@ -141,7 +141,8 @@
                     app:cardBackgroundColor="@color/surface_segment"
                     app:cardCornerRadius="28dp"
                     app:cardElevation="0dp"
-                    app:strokeWidth="0dp">
+                    app:strokeColor="@color/outline_subtle"
+                    app:strokeWidth="1.5dp">
 
                     <LinearLayout
                         android:id="@+id/indoorCardContent"
@@ -255,7 +256,8 @@
                     app:cardBackgroundColor="@color/surface_segment"
                     app:cardCornerRadius="28dp"
                     app:cardElevation="0dp"
-                    app:strokeWidth="0dp"
+                    app:strokeColor="@color/outline_subtle"
+                    app:strokeWidth="1.5dp"
                     tools:visibility="visible">
 
                     <LinearLayout
@@ -437,7 +439,8 @@
                 app:cardBackgroundColor="@color/surface_segment"
                 app:cardCornerRadius="28dp"
                 app:cardElevation="0dp"
-                app:strokeWidth="0dp">
+                app:strokeColor="@color/outline_subtle"
+                app:strokeWidth="1.5dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -566,7 +569,8 @@
                 app:cardBackgroundColor="@color/surface_segment"
                 app:cardCornerRadius="28dp"
                 app:cardElevation="0dp"
-                app:strokeWidth="0dp"
+                app:strokeColor="@color/outline_subtle"
+                app:strokeWidth="1.5dp"
                 tools:visibility="visible">
 
                 <FrameLayout
@@ -756,7 +760,8 @@
         app:cardBackgroundColor="@color/surface_segment_high"
         app:cardCornerRadius="24dp"
         app:cardElevation="8dp"
-        app:strokeWidth="0dp">
+        app:strokeColor="@color/outline_subtle"
+        app:strokeWidth="1.5dp">
 
         <LinearLayout
             android:layout_width="wrap_content"

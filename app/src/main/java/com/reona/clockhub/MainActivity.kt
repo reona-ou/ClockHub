@@ -872,7 +872,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         binding.cardMedia.isClickable = true
         binding.mediaShortcutGroup.visibility = View.GONE
         binding.mediaActiveGroup.visibility = View.VISIBLE
-        updateAlbumArtWithCrossfade(state.albumArt)
+        updateAlbumArtWithCrossfade(if (state.isPlaying) state.albumArt else null)
         binding.textMediaTitle.text = state.title.ifBlank { getString(R.string.media_unknown_title) }
         binding.textMediaTitle.isSelected = state.isPlaying && !effectiveNightActive()
         binding.textMediaArtist.text = state.artist.ifBlank { getString(R.string.media_unknown_artist) }
